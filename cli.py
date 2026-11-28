@@ -27,6 +27,8 @@ examples:
   mottled inspect scene.mtj --ndjson | jq -c 'select(.layer == 12)'
   mottled validate viewer/samples/*.mtj         # silent when valid; exit 1 if not
   mottled export "a prompt" -o scene.mtj        # capture | project in one step
+  mottled export-gif scene.mtj -o s.gif         # one frame per layer
+  mottled export-min scene.mtj -o s.json        # minified trajectories
 
 exit status: 0 success, 1 runtime error or invalid input, 2 usage error.
 environment: MOTTLED_DEBUG=1 (tracebacks), MOTTLED_CACHE_DIR (cache root),
@@ -679,6 +681,46 @@ def cmd_export_manifest(args, ctx: Ctx) -> int:
     return 0
 
 
+def _scene_input(path, ctx):
+    import statefile
+
+    (name, raw), = _read_inputs([path] if path else [])
+    try:
+        return statefile.load_scene(io.BytesIO(raw))
+    except (ValueError, KeyError, struct_error()) as exc:
+        raise CLIError(f"{name}: {exc}")
+
+
+def cmd_export_gif(args, ctx: Ctx) -> int:
+    import animate
+
+    sink = Sink(args.output, args.force, what="GIF")
+    scene = _scene_input(args.scene, ctx)
+    try:
+        data = animate.export_gif(scene, args.size, args.fps)
+    except ValueError as exc:
+        raise CLIError(str(exc))
+    sink.write(data)
+    sink.close()
+    ctx.info(f"wrote {sink.name}")
+    return 0
+
+
+def cmd_export_min(args, ctx: Ctx) -> int:
+    import animate
+
+    sink = Sink(args.output, args.force, binary=False)
+    scene = _scene_input(args.scene, ctx)
+    try:
+        doc = animate.minify(scene)
+    except ValueError as exc:
+        raise CLIError(str(exc))
+    sink.write(json.dumps(doc, separators=(",", ":")).encode("utf-8") + b"\n")
+    sink.close()
+    ctx.info(f"wrote {sink.name}")
+    return 0
+
+
 def cmd_smoke(args, ctx: Ctx) -> int:
     import smoke
 
@@ -1121,6 +1163,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", default=None, metavar="FILE", help="default: stdout")
     p.add_argument("-f", "--force", action="store_true", help="overwrite FILE")
     p.set_defaults(func=cmd_export_manifest)
+
+    p = add("export-gif", "scene .mtj -> animated GIF, one frame per layer")
+    p.add_argument("scene", nargs="?", default=None, help="a scene .mtj ('-' or none = stdin)")
+    p.add_argument("--size", type=int, default=480, metavar="PX", help="square side (default 480)")
+    p.add_argument("--fps", type=float, default=6.0, help="frames per second (default 6)")
+    out_args(p, what="the GIF")
+    p.set_defaults(func=cmd_export_gif)
+
+    p = add("export-min", "scene .mtj -> minified trajectory JSON (uint16 xyz per layer)")
+    p.add_argument("scene", nargs="?", default=None, help="a scene .mtj ('-' or none = stdin)")
+    out_args(p, what="the JSON")
+    p.set_defaults(func=cmd_export_min)
 
     p = add("parity", "check captures against HF/TL/NNsight (exit 1 if off)")
     p.add_argument("--models", default=None, metavar="A,B")

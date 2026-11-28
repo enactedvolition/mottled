@@ -35,6 +35,8 @@ mottled validate s.mtj               # schema + byte-layout check (exit 1 if bad
 mottled export "a prompt" -o s.mtj   # capture | project in one step
 mottled export-blast items.jsonl     # one pellet per prompt -> blast scene
 mottled export-manifest s.mtj        # the analysis record the scene carries
+mottled export-gif s.mtj -o s.gif    # one frame per layer (animate.py, Pillow only)
+mottled export-min s.mtj -o s.json   # minified trajectories, uint16 over stored bounds
 mottled parity                       # capture vs HF/TransformerLens/NNsight
 mottled smoke                        # does this install work? (see RELEASING.md)
 mottled export-weights gpt2          # write .mwt for in-browser inference

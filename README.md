@@ -80,6 +80,8 @@ mottled export "The residual stream" --generate 8 -o decode.mtj
 mottled export "The capital of France is" --models gpt2,distilgpt2 -o models.mtj
 mottled export-blast items.jsonl --model Qwen/Qwen2.5-0.5B-Instruct --chat -o blast.mtj
 mottled export-manifest scene.mtj          # what produced a scene, as JSON
+mottled export-gif scene.mtj -o s.gif      # one frame per layer; Pillow only, no model
+mottled export-min scene.mtj -o s.json     # trajectories as uint16 xyz per layer
 mottled parity                             # Mottled's capture vs HF, TL, NNsight
 mottled smoke                              # does this install actually work?
 ```

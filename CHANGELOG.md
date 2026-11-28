@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Export a scene as a GIF or minified trajectories
+- **`mottled export-gif`** renders a scene's draped paths over its terrain, one frame
+  per layer, with Pillow alone (no model, no torch). It draws the projected
+  path, a within-run picture, not a mechanism (`docs/validity.md`).
+- **`mottled export-min`** writes each trajectory's per-layer xyz as uint16 over
+  stored axis bounds (`mottled-min/1`); `animate.expand` recovers positions to within
+  range / 65535 / 2 per axis. Both refuse blast scenes, which hold pellets rather than layer paths.
+
 ### The SAE preprocessing trap, measured properly
 - **README and field notes now give the spread, not one prompt.** jbloom's
   GPT-2 layer-8 SAE reconstructs layer 8 with 20–35% error from a processed
