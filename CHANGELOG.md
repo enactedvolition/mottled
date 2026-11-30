@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### circuit-tracer export
+- **`ctexport.py` / `mottled export-ct`**: a trajectory `.mtj` -> its states
+  keyed by the TransformerLens hook names circuit-tracer is written against
+  (`blocks.l.hook_resid_pre/post`, and with components `hook_resid_mid`,
+  `hook_attn_out`, `hook_mlp_out`), plus token ids, layer count, residual
+  definition, model id/revision and a `limits` list. Pure over the file: no
+  model, no re-tokenising. Refuses interventions and position subsets
+  unless `--inspect`. `docs/circuit-tracer.md` says what must match.
+- **Captures record `meta.token_ids`**, the exact ids the states came from.
+  `tokens` are cleaned display strings and cannot be inverted reliably.
+- **`scripts/ct_agreement.py`** runs one prompt through Mottled and through
+  circuit-tracer's `ReplacementModel` and compares every hook per layer. On
+  Qwen-3 0.6B with the published transcoders (CPU, float32, two prompts),
+  every hook at every layer is within 1e-3 absolute or 1e-4 relative
+  (worst relative 5.7e-7 on the residual), the transcoders activate the
+  identical feature sets, and splicing Mottled's layer-14 residual into
+  circuit-tracer's pass moves its logits by at most 2.3e-5. A *default*
+  Mottled capture does not line up: circuit-tracer prepends a special
+  token, and which one depends on the tokenizer instance.
+
 ### The SAE preprocessing trap, measured properly
 - **README and field notes now give the spread, not one prompt.** jbloom's
   GPT-2 layer-8 SAE reconstructs layer 8 with 20–35% error from a processed
