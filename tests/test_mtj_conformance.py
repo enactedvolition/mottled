@@ -162,6 +162,7 @@ def test_blast_record_decodes_in_js_viewer(tmp_path):
         names: b.layouts.map((l) => l.name), drivers: b.layouts.map((l) => l.driver),
         psum: b.layouts.map((l) => sum(l.positions)), pshape: b.layouts[0].positions.shape,
         auroc: sum(b.layouts[0].arrays.auroc), qshape: b.layouts[0].quality.shape,
+        k: b.layouts.map((l) => l.k), chance: b.layouts.map((l) => l.chance),
         fitted: b.layouts[0].fitted, ids: b.pellets.map((p) => p.id),
         labels: b.pellets[3].labels, spread: sum(b.spread), rshape: b.range.shape,
       }));
@@ -178,6 +179,9 @@ def test_blast_record_decodes_in_js_viewer(tmp_path):
     assert js["auroc"] == pytest.approx(float(np.nansum(py["layouts"][0]["arrays"]["auroc"])),
                                         rel=1e-5)
     assert js["fitted"] == built[0].fitted
+    # the low-fidelity flag's cut: k = 5 of 12 pellets, chance 5 / 11
+    assert js["k"] == [b.k for b in built] == [5, 5]
+    assert js["chance"] == pytest.approx([b.chance for b in built]) == [5 / 11, 5 / 11]
     assert js["ids"] == [p["id"] for p in pel] and js["labels"] == {"c": 1}
     assert js["spread"] == pytest.approx(float(py["spread"].sum()), rel=1e-5)
     assert list(js["rshape"]) == [12, 5]

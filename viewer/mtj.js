@@ -243,6 +243,7 @@
       return a.shape.every((s, i) => shape[i] == null || s === shape[i]) ? a : null;
     };
     const strings = (x) => (Array.isArray(x) ? x.map(String) : []);
+    const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
     const layouts = (Array.isArray(b.layouts) ? b.layouts : []).map((lay) => {
       if (!lay || typeof lay !== "object") return null;
       const positions = arr(lay.positions, [n, L, 2]);
@@ -259,6 +260,8 @@
         driver: typeof lay.driver === "string" ? lay.driver : null,
         positions,                              // (N, L, 2) float32
         quality: arr(lay.quality, [L, n]),      // (L, N) or null
+        k: num(lay.k),                          // what quality was scored at; null in
+        chance: num(lay.chance),                // older scenes (the plain cut then)
         exact: strings(lay.exact), fitted: strings(lay.fitted),
         projected: strings(lay.projected),
         arrays: extra,                          // monitor: auroc, null05, null95 (L,), labelled (N,)

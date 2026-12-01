@@ -232,6 +232,8 @@ def render(
         span = (f"layers {basin.layer_range[0]}–{basin.layer_range[1]}"
                 if basin.layer_range is not None else "no states above threshold")
         lines = [f"attractor basin · {basin.n_members}/{basin.n_states} states · {span}"]
+        if basin.member_share > attractor_mod.MAX_REGION_SHARE:
+            lines.append("most of the picture: not a region")
         if basin.settle_layer is not None:
             lines.append(f"settles at layer {basin.settle_layer}")
         if basin.top_token is not None and basin.readout_stable_from is not None:

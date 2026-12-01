@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-01
+
+### The two trust-signal gaps #62 left, and the basin prose #76 left
+- **`mottled inspect` reports what the low-fidelity flag reads.** It printed
+  the pooled `quality` mean as "preservation" while every other surface reads
+  within-layer preservation. The summary now carries `fidelity` (metric, k,
+  chance, mean, share below the cut), the text names the measure and its
+  chance level, and `--ndjson` adds each state's `layer_fidelity`. A run too
+  short for a within-layer score is labelled pooled. `quality_mean` keeps
+  its meaning.
+- **The blast panel cuts at chance.** A blast layout's quality was already
+  scored within each layer, but the scene recorded no k, so the viewer
+  applied the plain 0.5. Each layout now records `k` and `chance` (k / (N − 1),
+  `projection.preservation_chance`), and the reading panel cuts there. Older
+  scenes have neither and keep the plain cut.
+- **The explorer says when the basin is not a region.** Above half the
+  states, `attractor.explain` and the scene's callout say it is most of the
+  picture and that the basin null does not test it; on five GPT-2 prompts
+  that was 57–87% of states (#76). The README's "What it is" says the same.
+
 ### The SAE preprocessing trap, measured properly
 - **README and field notes now give the spread, not one prompt.** jbloom's
   GPT-2 layer-8 SAE reconstructs layer 8 with 20–35% error from a processed
@@ -78,8 +98,6 @@
   runs' recorded `lens.kind`, as `tuned_lens.readout_name` does, and falls
   back to `config.lens` only for older records. This was listed as a known
   gap in `experiments/README.md` and is closed here.
-
-## 0.3.0 — 2026-11-12
 
 ### Gauge and per-layer curves
 - **`MarbleConfig.gauge`** (`mottled project --gauge`, the explorer's Gauge

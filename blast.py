@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from projection import neighborhood_preservation
+from projection import neighborhood_preservation, preservation_chance
 from trajectory import StateTrajectory
 
 # A label drives a monitor only with at least this many labelled pellets per
@@ -105,6 +105,10 @@ class BlastLayout:
     driver: str | None = None
     arrays: dict[str, np.ndarray] = field(default_factory=dict)
     params: dict = field(default_factory=dict)
+    # what `quality` was scored at, and what a random placement keeps: the
+    # viewer cuts the low-fidelity flag at `chance`, as for a token scene
+    k: int | None = None
+    chance: float | None = None
 
 
 # ---------------------------------------------------------------- pellets
@@ -195,13 +199,25 @@ def _is_point(dev_l: np.ndarray) -> bool:
     return float(np.sqrt((dev_l ** 2).sum(axis=1).max())) <= _POINT_TOL
 
 
+def _nbhd_k(n: int) -> int:
+    """k for a family of n pellets: at most half the family. With k = n - 1
+    every pellet's neighbours are all the others, and noise scores a
+    perfect 1."""
+    return min(_NBHD_K, max(1, (n - 1) // 2))
+
+
+def _fidelity(dev: np.ndarray) -> dict:
+    """The `k` and `chance` fields of a layout scored by `_quality`."""
+    n = dev.shape[1]
+    return {"k": _nbhd_k(n), "chance": preservation_chance(n, _nbhd_k(n))}
+
+
 def _quality(dev: np.ndarray, pos: np.ndarray) -> np.ndarray:
     """(L, N) k-NN overlap between each layer's full-space pellets and their
-    screen positions. A layer that is one point preserves everything. k is at
-    most half the family: with k = N - 1 every pellet's neighbours are all
-    the others, and noise scores a perfect 1."""
+    screen positions, at k = `_nbhd_k(N)`. A layer that is one point
+    preserves everything."""
     L, N, _ = dev.shape
-    k = min(_NBHD_K, max(1, (N - 1) // 2))
+    k = _nbhd_k(N)
     q = np.ones((L, N), dtype=np.float32)
     for l in range(L):
         if not _is_point(dev[l]):
@@ -391,7 +407,7 @@ def monitor(traj: StateTrajectory, driver: str, folds: int = FOLDS,
 
     return BlastLayout(
         name=f"monitor · {driver}", method="monitor", driver=driver,
-        positions=pos.astype(np.float32), quality=_quality(dev, pos),
+        positions=pos.astype(np.float32), quality=_quality(dev, pos), **_fidelity(dev),
         exact=["origin: the family's centroid at each layer; unit: that layer's "
                "mean state norm"],
         fitted=[f"x: a full-space linear readout score, each pellet's dot product with "
@@ -470,7 +486,7 @@ def open_layout(traj: StateTrajectory, copy_tol: float = COPY_TOL) -> BlastLayou
     n_groups = int(round(float((1.0 / K.sum(axis=1)).sum())))
     return BlastLayout(
         name="open", method="open",
-        positions=pos.astype(np.float32), quality=_quality(dev, pos),
+        positions=pos.astype(np.float32), quality=_quality(dev, pos), **_fidelity(dev),
         exact=["origin: the family's centroid at each layer; unit: that layer's "
                "mean state norm",
                "a pellet's distance from the origin on screen is at most its "
