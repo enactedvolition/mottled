@@ -154,3 +154,22 @@ def test_npz_round_trip_and_cli(tmp_path, mtj_bytes):
     assert cli.main(["export-ct", str(src), "--json", "-o", str(js), "-q"]) == 0
     assert json.loads(js.read_text())["limits"] == exp.limits
     assert cli.main(["export-ct", str(src), "-o", str(out), "-q"]) == 1   # no clobber
+
+
+def test_an_intervened_capture_runs_on_given_ids_and_exports_only_on_inspect(independent):
+    from intervene import Perturb, intervene
+
+    ids, hs, _ = independent
+    m, tok = tiny.model(n_layers=N_BLOCKS), tiny.tokenizer()
+    given = torch.tensor([ids[:1] + ids])           # a prepended token, as circuit-tracer does
+    d = np.full(hs[0].shape[-1], 0.5, dtype=np.float32)
+    branch = intervene(m, PROMPT, [Perturb(layer=2, delta=d, token=-1)], tokenizer=tok,
+                       input_ids=given, capture_components=True)
+    assert branch.meta["token_ids"] == given[0].tolist()
+    buf = io.BytesIO()
+    statefile.save(branch, buf)
+    with pytest.raises(ctexport.ExportError, match="interventions"):
+        ctexport.export(io.BytesIO(buf.getvalue()))
+    exp = ctexport.export(io.BytesIO(buf.getvalue()), strict=False)
+    assert exp.token_ids == given[0].tolist()
+    assert any(s.startswith("NOT A CLEAN PASS") for s in exp.limits)

@@ -1,0 +1,18 @@
+verdict: PASS
+token ids match: True; baseline feature max|diff| 1.526e-04
+k=14 (blocks.13.hook_resid_post, |d|=36.11): PASS
+  C0 logit move 11.145, feature move 53.438: True
+  C1 provenance: True (sha match True, prefix identical True, strict refused True)
+  C2 splice@edit: max|dL diff| 2.098e-05 of 11.145, top1 True: True
+  C3 splice@end: max|dL diff| 1.812e-05, top1 True: True
+  C4 features: min jaccard 1.0000, max|dA diff| 1.087e-04, failing layers []: True
+  negative control (off-by-one): max|dL diff| 1.136e+00, top1 True, passed C2 = False (expected False)
+  last position top5: clean ['Ġthe', 'Ġa', 'Ġin', 'Ġlocated', '...'], ct-intervened ['Ġthe', 'Ġa', 'Ġin', 'Ġlocated', '...'], mottled-splice ['Ġthe', 'Ġa', 'Ġin', 'Ġlocated', '...']
+k=6 (blocks.5.hook_resid_post, |d|=18.89): PASS
+  C0 logit move 11.145, feature move 53.438: True
+  C1 provenance: True (sha match True, prefix identical True, strict refused True)
+  C2 splice@edit: max|dL diff| 1.764e-05 of 11.145, top1 True: True
+  C3 splice@end: max|dL diff| 1.812e-05, top1 True: True
+  C4 features: min jaccard 1.0000, max|dA diff| 1.163e-04, failing layers []: True
+  negative control (off-by-one): max|dL diff| 2.794e+00, top1 True, passed C2 = False (expected False)
+  last position top5: clean ['Ġthe', 'Ġa', 'Ġin', 'Ġlocated', '...'], ct-intervened ['Ġthe', 'Ġa', 'Ġin', 'Ġlocated', 'Ġ'], mottled-splice ['Ġthe', 'Ġa', 'Ġin', 'Ġlocated', 'Ġ']

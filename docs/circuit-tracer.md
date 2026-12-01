@@ -68,6 +68,61 @@ relative bound is the one doing the work there.
 One model, one transcoder set, CPU float32, two short prompts. It says
 nothing yet about GPU kernels, bf16, Gemma-2 (post-norm) or long contexts.
 
+## An intervention, spliced vs re-run
+
+`scripts/ct_intervention.py`, pre-registered in
+[`ct-agreement/intervention/PREREG.md`](ct-agreement/intervention/PREREG.md)
+(commit 7b0e296, pushed before any number was computed). Mottled
+`Perturb(layer=k, token=9, delta=d_k)` on `…containing Dallas is`, with
+`d_k` = Seattle's residual minus Dallas's at the city token (a real
+activation swap), at k = 14 and k = 6. The Mottled branch goes
+`intervene(input_ids=…)` → `.mtj` → `mottled export-ct --inspect`, and is
+spliced into circuit-tracer's clean pass. The same `d_k` (same float32 bytes,
+sha256 checked against `meta.interventions`) is added inside circuit-tracer
+with a hook at `blocks.{k-1}.hook_resid_post`.
+
+| | k = 14 | k = 6 | tolerance |
+|---|---|---|---|
+| logit movement (ct), max | 11.15 | 11.15 | ≥ 0.5 (non-vacuous) |
+| splice at the edit: max \|ΔL_mottled − ΔL_ct\| | 2.1e-5 | 1.8e-5 | ≤ 1e-3 |
+| splice at the last block: same | 1.8e-5 | 1.8e-5 | ≤ 2e-3 |
+| top-1 identical, every position | yes | yes | required |
+| features: active-set Jaccard, every layer | 1.0 | 1.0 | ≥ 0.99 |
+| features: max \|ΔA_mottled − ΔA_ct\| | 1.1e-4 | 1.2e-4 | ≤ 5e-3 |
+| features moved ≥ 0.1, per layer (both paths) | identical counts, layers 14–27 | identical counts, layers 6–27 | |
+| off-by-one control (`hook_resid_pre`), max \|ΔL diff\| | 1.14 | 2.79 | must fail: it did |
+
+Verdict: **PASS** on every pre-registered criterion. At the last position
+the swap moves ` Austin` by −2.700 (ct) vs −2.700 (splice) and ` Olympia` by
++3.874 vs +3.874 at k = 14 (−2.485 / +4.127 at k = 6, again equal to 1e-5);
+the top-1 there stays ` the` in all paths, so the swap shifts the capital
+logits without changing the greedy next token. The maximum movement (11.15)
+is at the city position itself and is the same for both k, because the
+prompts share their prefix: after the swap that position's whole downstream
+computation is the Seattle pass's. The k-dependent effect is at the last
+position (5.60 vs 5.55).
+
+Why the splice is faithful here: in a decoder-only forward pass with no KV
+cache, `blocks.j.hook_resid_post` at every position is the whole input to
+everything downstream, so writing Mottled's intervened state there
+reproduces the intervention's consequences exactly. Limits:
+
+- The `.mtj` does not carry the delta, only its norm and sha256. Re-running
+  it elsewhere needs the vector from outside the file; the hash proves it is
+  the same one.
+- The circuit-tracer side used TransformerLens hooks (`run_with_hooks`, the
+  `hooks()` context around `get_activations`). circuit-tracer's own
+  intervention API acts on transcoder features, not on residual vectors, so
+  there is no first-class call to match.
+- This checks forward values only. An *attribution graph of the intervened
+  pass* is not covered: `setup_attribution` re-runs from tokens, and whether
+  its frozen-attention gradients stay right under an injected residual is
+  untested.
+- `InjectNoise` (torch RNG) and `FreezeLayer` were not tested. A frozen
+  block is representable as its residual consequence, but noise would need
+  the same generator to be re-run rather than spliced.
+- Same single model, CPU float32, one prompt pair, two depths.
+
 ## What must match for the states to be valid
 
 1. **Token ids, including the leading special token.** circuit-tracer's

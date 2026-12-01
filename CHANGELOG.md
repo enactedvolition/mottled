@@ -10,6 +10,13 @@
   definition, model id/revision and a `limits` list. Pure over the file: no
   model, no re-tokenising. Refuses interventions and position subsets
   unless `--inspect`. `docs/circuit-tracer.md` says what must match.
+- **`intervene(..., input_ids=...)`** runs a counterfactual on exact ids,
+  so a branch can match circuit-tracer's tokenisation.
+- **`scripts/ct_intervention.py`** (pre-registered): a Mottled activation
+  swap spliced into circuit-tracer vs the same perturbation re-run inside
+  it, at two depths. Logit movements agree to 2.1e-5 (moves up to 11.1),
+  feature movements to 1.2e-4 with identical active sets at all 28 layers;
+  the off-by-one control fails as it should (1.1–2.8).
 - **Captures record `meta.token_ids`**, the exact ids the states came from.
   `tokens` are cleaned display strings and cannot be inverted reliably.
 - **`scripts/ct_agreement.py`** runs one prompt through Mottled and through
