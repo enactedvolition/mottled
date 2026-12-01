@@ -1,0 +1,14 @@
+verdict: PASS
+token ids (circuit-tracer ensure_tokenized): [151645, 17417, 25, 279, 6722, 315, 279, 1584, 8482, 18542, 374]
+default mottled capture vs ct: ['token ids differ: mottled [17417, 25, 279, 6722, 315, 279, 1584, 8482, 18542, 374] vs circuit-tracer [151645, 17417, 25, 279, 6722, 315, 279, 1584, 8482, 18542, 374]', 'circuit-tracer prepended a special token (ensure_tokenized adds BOS/PAD when the first id is not special) that the Mottled capture lacks; recapture with input_ids=ensure_tokenized(prompt)']
+tolerance: max_abs <= 0.001 or rel <= 0.0001
+hook kind              layers  worst max_abs   worst rel   fails
+hook_attn_out              28     3.195e-05   3.396e-06      0
+hook_mlp_out               28     4.883e-04   2.318e-06      0
+hook_resid_mid             28     4.883e-04   2.286e-07      0
+hook_resid_post            28     4.883e-04   1.720e-07      0
+hook_resid_pre             28     4.883e-04   1.720e-07      0
+mlp.hook_in                28     6.104e-05   5.341e-07      0
+mlp.hook_out               28     4.883e-04   2.318e-06      0
+splice @ blocks.14.hook_resid_post: logits max_abs 1.860e-05, top-1 same: True
+transcoder features: min jaccard 1.0000, max |act diff| 1.526e-04

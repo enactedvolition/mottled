@@ -459,6 +459,8 @@ and rendered by Mottled. Given the second one, GPT-2's top continuation is
 
 ## Docs
 
+- [`docs/circuit-tracer.md`](docs/circuit-tracer.md): exporting `.mtj` states to
+  circuit-tracer's hook names, the measured agreement, and what must match.
 - [`docs/validity.md`](docs/validity.md): the inferential contract, what each
   artifact licenses you to claim and the controls a research-grade claim
   needs on top

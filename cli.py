@@ -965,6 +965,35 @@ def cmd_arrays(args, ctx: Ctx) -> int:
     return 0
 
 
+def cmd_export_ct(args, ctx: Ctx) -> int:
+    """trajectory .mtj -> circuit-tracer hook arrays (.npz) or their metadata
+    (--json). See ctexport.py for the hook convention and docs/circuit-tracer.md
+    for what must match before the states mean anything to circuit-tracer."""
+    import ctexport
+    import statefile
+
+    (name, raw), = _read_inputs([args.input] if args.input else [])
+    sink = Sink(args.output, args.force, binary=not args.json,
+                what=".json" if args.json else ".npz")
+    try:
+        manifest, arrays = statefile.read_container(io.BytesIO(raw))
+        exp = ctexport.export_container(manifest, arrays, strict=not args.inspect)
+    except (ValueError, KeyError, struct_error()) as exc:
+        raise CLIError(f"{name}: {exc}")
+    for limit in exp.limits:
+        ctx.warn(limit)
+    if args.json:
+        text = _dumps(exp.metadata(), indent=2) + "\n"
+        sink.write(text.encode("utf-8"))
+    else:
+        buf = io.BytesIO()
+        ctexport.save_npz(exp, buf)
+        sink.write(buf.getvalue())
+    sink.close()
+    ctx.info(f"wrote {len(exp.hooks)} hook arrays to {sink.name}")
+    return 0
+
+
 def _app_path() -> str:
     import ui
 
@@ -1121,6 +1150,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", default=None, metavar="FILE", help="default: stdout")
     p.add_argument("-f", "--force", action="store_true", help="overwrite FILE")
     p.set_defaults(func=cmd_export_manifest)
+
+    p = add("export-ct", "trajectory .mtj -> circuit-tracer hook arrays (.npz)",
+            epilog="examples:\n  mottled export-ct run.mtj -o run.ct.npz\n"
+                   "  mottled export-ct run.mtj --json | jq .limits")
+    p.add_argument("input", nargs="?", default=None,
+                   help="a kind:trajectory .mtj ('-' or none = stdin)")
+    p.add_argument("--json", action="store_true",
+                   help="print the metadata (token ids, layer count, model, limits) "
+                        "instead of the arrays")
+    p.add_argument("--inspect", action="store_true",
+                   help="export a non-clean pass (interventions, a positions subset) "
+                        "for inspection; the reasons go into limits")
+    p.add_argument("-o", "--output", default=None, metavar="FILE",
+                   help="default: stdout when piped")
+    p.add_argument("-f", "--force", action="store_true", help="overwrite FILE")
+    p.set_defaults(func=cmd_export_ct)
 
     p = add("parity", "check captures against HF/TL/NNsight (exit 1 if off)")
     p.add_argument("--models", default=None, metavar="A,B")
