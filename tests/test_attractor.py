@@ -396,3 +396,27 @@ def test_pipeline_basin_null_projects_every_surrogate_afresh(monkeypatch):
                             synthetic.capture(PROMPT), draws=7)
     assert r.draws == 7
     assert len(calls) == (1 if r.surrogate_ratios is None else 8)
+
+
+def test_a_basin_that_is_most_of_the_picture_is_described_as_one():
+    """On real runs the half-peak basin is usually 57-87% of the states (#76);
+    the prose and the scene's callout say so instead of describing a region."""
+    from dataclasses import replace
+
+    from config import MarbleConfig
+    from ui import render, run_pipeline
+
+    traj, coords, landscape = _pipeline()
+    r = A.analyze(traj, coords, landscape)
+    broad, narrow = replace(r, member_share=0.8), replace(r, member_share=0.3)
+    assert "not a region" in A.explain(broad, traj)
+    assert "basin null does not test it" in A.explain(broad, traj)
+    assert "not a region" not in A.explain(narrow, traj)
+
+    result = run_pipeline(MarbleConfig(model="tiny", use_cache=False), PROMPT, **synthetic.mt())
+    fig = render(result["traj"], result["mesh"], result["trajectories"],
+                 result["fine_paths"], basin=broad)
+    assert "most of the picture: not a region" in fig.layout.scene.annotations[0].text
+    fig = render(result["traj"], result["mesh"], result["trajectories"],
+                 result["fine_paths"], basin=narrow)
+    assert "not a region" not in fig.layout.scene.annotations[0].text

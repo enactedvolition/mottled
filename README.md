@@ -171,7 +171,11 @@ This matters more than the feature list, so it comes first.
 - **A basin is states accumulating, not a circuit computing.** It is a
   *state concentration region*: where this run's projected states pile up
   under the chosen projection and density estimator. A pattern that exists
-  only in the projection is a pattern about the projection.
+  only in the projection is a pattern about the projection. On five GPT-2
+  small prompts the explorer's half-peak basin holds 57–87% of the states
+  under the raw, `rms` and `rms+center` gauges: the plateau of a smooth
+  density, not a region, so `mottled basin` declines to test it
+  ([`docs/validity.md`](docs/validity.md)).
 - **The logit lens is a readout diagnostic**: what the output head would say
   if pointed at an intermediate state, not the model's belief at that
   layer. The raw lens is also biased, most at early layers; `--lens tuned`

@@ -1209,9 +1209,11 @@ function applyBlastLayout() {
   }
   // the inspector's nbhd line and the reading panel's fidelity are this
   // layout's. A blast layout's quality is already scored within each layer
-  // (blast._quality), against the plain cut as before: no chance level.
+  // (blast._quality); it is cut at its chance level where the scene records
+  // one, and at the plain cut in older scenes, which do not.
   run.quality = lay.quality;
-  run.layerFidelity = lay.quality ? { preservation: lay.quality, k: null, chance: null } : null;
+  run.layerFidelity = lay.quality
+    ? { preservation: lay.quality, k: lay.k, chance: lay.chance } : null;
   state.blast.colour = MTJ.blastColourLabel(state.scene.blast, lay,
                                             state.blast.chosen, state.blast.colour);
 }
