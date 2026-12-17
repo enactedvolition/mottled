@@ -29,7 +29,8 @@
       detail: "32 layers x 960 · llama · instruct",
       bytes: 386_404_992,
       arch: "llama",
-      url: "https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct-GGUF/resolve/main/smollm2-360m-instruct-q8_0.gguf",
+      url: "https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct-GGUF/resolve/593b5a2e04c8f3e4ee880263f93e0bd2901ad47f/smollm2-360m-instruct-q8_0.gguf",
+      sha256: "48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201",
       note: "Smallest, quickest to load — the one to try first.",
       license: "Apache-2.0",
     },
@@ -39,7 +40,8 @@
       detail: "28 layers x 1024 · qwen3 · GQA + q/k norms",
       bytes: 639_446_688,
       arch: "qwen3",
-      url: "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf",
+      url: "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf",
+      sha256: "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
       note: "A current-generation architecture: grouped-query attention and per-head q/k normalisation.",
       license: "Apache-2.0",
     },
@@ -47,9 +49,10 @@
       id: "qwen2.5-0.5b",
       name: "Qwen2.5 0.5B",
       detail: "24 layers x 896 · qwen2 · attention bias",
-      bytes: 675_000_000,
+      bytes: 675_710_816,
       arch: "qwen2",
-      url: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q8_0.gguf",
+      url: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q8_0.gguf",
+      sha256: "ca59ca7f13d0e15a8cfa77bd17e65d24f6844b554a7b6c12e07a5f89ff76844e",
       note: "Has attention biases, which the forward pass applies — the case a reader that ignores them gets silently wrong.",
       license: "Apache-2.0",
     },
@@ -122,63 +125,107 @@
     try { return await c.delete(url); } catch { return false; }
   }
 
-  /* Fetch with progress, serving from cache when the model is already here.
-   *
-   * `onProgress(received, total, fromCache)` is called as bytes arrive. A
-   * cache hit reports instantly at 100% rather than pretending to download,
-   * because the honest signal ("this is already here") is the one that makes
-   * the second visit feel different from the first. */
-  async function fetchWeights(url, onProgress) {
-    const hit = await cached(url);
-    if (hit) {
-      const buf = await hit.arrayBuffer();
-      if (onProgress) onProgress(buf.byteLength, buf.byteLength, true);
-      return buf;
+  // This bounds input bytes, not peak RAM. The parser and inference need
+  // additional memory. Keep room for the supported ~1 GB ternary builds.
+  const MAX_BYTES = 1536 * 1024 * 1024;
+
+  function checkSize(bytes, limit = MAX_BYTES) {
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > limit)
+      throw new Error("model exceeds the byte limit (" + humanBytes(limit) + ")");
+  }
+
+  function checkConfig(config) {
+    const limits = { hiddenSize: 16384, numLayers: 256, numHeads: 256,
+      numKvHeads: 256, headDim: 512, intermediateSize: 65536, vocabSize: 1048576 };
+    for (const [name, max] of Object.entries(limits)) {
+      const value = config?.[name];
+      if (!Number.isSafeInteger(value) || value < 1 || value > max)
+        throw new Error("invalid or unsupported model dimension: " + name);
     }
+    if (config.numHeads % config.numKvHeads || config.numHeads * config.headDim > 16384)
+      throw new Error("unsupported attention dimensions");
+  }
 
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  function modelURL(value, base = globalThis.location?.href) {
+    const url = new URL(value, base);
+    const local = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+    if (url.username || url.password ||
+        !(url.protocol === "https:" || (local && url.protocol === "http:")))
+      throw new Error("Use HTTPS or a localhost URL without embedded credentials.");
+    url.hash = "";
+    return url.href;
+  }
 
-    // Tee the stream: one branch feeds the cache, the other is read for
-    // progress. Caching the original response would consume the body the
-    // reader needs.
-    let toCache = null;
-    if (res.body && typeof res.body.tee === "function") {
-      const [a, b] = res.body.tee();
-      toCache = new Response(b, { headers: res.headers, status: res.status });
-      Object.defineProperty(res, "_progressBody", { value: a });
-    }
-
-    const total = Number(res.headers.get("content-length")) || 0;
-    const body = res._progressBody || res.body;
-
-    let buf;
-    if (!body) {
-      buf = await res.arrayBuffer();
-      if (onProgress) onProgress(buf.byteLength, buf.byteLength, false);
-    } else {
-      const reader = body.getReader();
+  // Apply the same limit to decoded bytes, even on cache hits and when
+  // Content-Length is missing or describes compressed bytes.
+  async function readModel(res, limit, progress) {
+    if (!res.body) throw new Error("model response has no readable body");
+    const reader = res.body.getReader();
+    try {
+      if (!res.ok) throw new Error("model HTTP status " + res.status);
+      const total = Number(res.headers.get("content-length"));
+      checkSize(total, limit);
       const chunks = [];
-      let got = 0;
+      let received = 0;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        received += value.byteLength;
+        checkSize(received, limit);
         chunks.push(value);
-        got += value.length;
-        if (onProgress) onProgress(got, total, false);
+        if (progress) progress(received, total);
       }
-      const merged = new Uint8Array(got);
-      let at = 0;
-      for (const c of chunks) { merged.set(c, at); at += c.length; }
-      buf = merged.buffer;
+      if (!received) throw new Error("empty model response");
+      const out = new Uint8Array(received);
+      let offset = 0;
+      for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
+      return out.buffer;
+    } catch (err) {
+      reader.cancel().catch(() => {});
+      throw err;
+    } finally {
+      reader.releaseLock();
     }
+  }
 
-    if (toCache) put(url, toCache);   // fire and forget; a miss is not fatal
+  async function verifyModel(buf, entry) {
+    if (buf.byteLength !== entry.bytes) throw new Error("catalog model size mismatch");
+    if (!globalThis.crypto?.subtle) throw new Error("SHA-256 requires HTTPS or localhost");
+    const hash = await globalThis.crypto.subtle.digest("SHA-256", buf);
+    const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+    if (hex !== entry.sha256) throw new Error("catalog model SHA-256 mismatch");
+  }
+
+  async function fetchWeights(value, onProgress) {
+    const url = modelURL(value);
+    const entry = CATALOG.find(m => m.url === url);
+    const hit = entry && await cached(url);
+    if (hit) {
+      try {
+        const buf = await readModel(hit, entry.bytes);
+        await verifyModel(buf, entry);
+        if (onProgress) onProgress(buf.byteLength, buf.byteLength, true);
+        return buf;
+      } catch (err) {
+        await evict(url);
+        throw err;
+      }
+    }
+    const res = await fetch(url, {
+      credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store",
+      redirect: entry ? "follow" : "error",
+    });
+    const buf = await readModel(res, entry ? entry.bytes : MAX_BYTES,
+      (n, total) => onProgress?.(n, total, false));
+    if (entry) {
+      await verifyModel(buf, entry);
+      if (typeof caches !== "undefined") await put(url, new Response(buf));
+    }
     return buf;
   }
 
   return {
-    CATALOG, EXAMPLES, humanBytes,
+    CATALOG, EXAMPLES, humanBytes, MAX_BYTES, checkSize, checkConfig, modelURL, readModel, verifyModel,
     fetchWeights, cached, listCached, evict, CACHE_NAME,
   };
 });
