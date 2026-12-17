@@ -42,6 +42,7 @@
     const dv = new DataView(buffer);
     let off = 0;
     const api = {
+      remainingItems: 2_000_000,
       get offset() { return off; },
       set offset(v) { off = v; },
       u8() { return dv.getUint8(off++); },
@@ -59,6 +60,8 @@
       i64() { const v = dv.getBigInt64(off, true); off += 8; return Number(v); },
       str() {
         const n = api.u64();
+        if (n > 16 * 1024 * 1024 || off + n > buffer.byteLength)
+          throw new Error("GGUF: invalid string length");
         const s = new TextDecoder("utf-8").decode(new Uint8Array(buffer, off, n));
         off += n;
         return s;
@@ -84,6 +87,9 @@
       case VT.ARRAY: {
         const itemType = r.u32();
         const n = r.u64();
+        if (itemType === VT.ARRAY || n > r.remainingItems)
+          throw new Error("GGUF: unsupported metadata array");
+        r.remainingItems -= n;
         const out = new Array(n);
         for (let i = 0; i < n; i++) out[i] = readValue(r, itemType);
         return out;
@@ -102,16 +108,20 @@
     const tensorCount = r.u64();
     const kvCount = r.u64();
 
-    const meta = {};
+    if (tensorCount > 65536 || kvCount > 65536)
+      throw new Error("GGUF: header count limit exceeded");
+    const meta = Object.create(null);
     for (let i = 0; i < kvCount; i++) {
       const key = r.str();
       meta[key] = readValue(r, r.u32());
     }
 
-    const tensors = {};
+    const tensors = Object.create(null);
     for (let i = 0; i < tensorCount; i++) {
       const name = r.str();
       const nDims = r.u32();
+      if (!nDims || nDims > 4 || Object.hasOwn(tensors, name))
+        throw new Error("GGUF: invalid rank or duplicate tensor");
       const dims = [];
       for (let d = 0; d < nDims; d++) dims.push(r.u64());
       const type = r.u32();
@@ -122,6 +132,8 @@
     // The tensor data section starts at the next alignment boundary after the
     // header, and every tensor offset is relative to it.
     const alignment = meta["general.alignment"] ?? 32;
+    if (!Number.isSafeInteger(alignment) || alignment < 1 || alignment > 65536 ||
+        (alignment & (alignment - 1))) throw new Error("GGUF: invalid alignment");
     const dataStart = Math.ceil(r.offset / alignment) * alignment;
 
     return { version, meta, tensors, dataStart, alignment };
@@ -199,8 +211,24 @@
     }
   }
 
-  function dequantize(buffer, dataStart, info) {
+  // [elements, encoded bytes] per complete block. Validate before allocating
+  // the expanded Float32Array, including callers using dequantize directly.
+  const layouts = { 0: [1, 4], 1: [1, 2], 8: [32, 34], 34: [256, 54], 35: [256, 66] };
+  function tensorSize(buffer, dataStart, info) {
+    const layout = layouts[info.type];
+    if (!layout) throw new Error("GGUF: this reader does not implement ggml type " + info.type);
+    const [block, bytes] = layout;
     const n = info.dims.reduce((a, b) => a * b, 1);
+    if (!info.dims.length || !info.dims.every(d => Number.isSafeInteger(d) && d > 0) ||
+        n > 536870912 || info.dims[0] % block ||
+        !Number.isSafeInteger(info.offset) || info.offset < 0 ||
+        info.offset > buffer.byteLength - dataStart - n / block * bytes)
+      throw new Error("GGUF: invalid tensor extent for " + info.name);
+    return n;
+  }
+
+  function dequantize(buffer, dataStart, info) {
+    const n = tensorSize(buffer, dataStart, info);
     const bytes = new Uint8Array(buffer);
     const base = dataStart + info.offset;
     const out = new Float32Array(n);
@@ -326,6 +354,7 @@
         `and loading it would produce a model that runs and is wrong. ` +
         `Refusing rather than mis-reading.`);
     }
+    for (const info of byName.values()) tensorSize(buffer, dataStart, info);
     const cache = new Map();
 
     return {

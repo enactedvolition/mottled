@@ -36,8 +36,10 @@
       <details id="model-custom">
         <summary>Load your own</summary>
         <input id="modelUrl" type="text" spellcheck="false"
-          placeholder="URL to a .gguf or .mwt — or drop the file anywhere">
+          placeholder="Direct HTTPS model URL or drop a .gguf / .mwt">
         <button id="modelBtn">Load</button>
+        <p class="hint">Up to 1.5 GiB. Use trusted files or direct URLs without redirects.
+          Custom models are unverified and uncached. Inference needs additional memory.</p>
       </details>
 
       <div id="model-progress" hidden>

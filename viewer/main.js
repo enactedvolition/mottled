@@ -1494,9 +1494,15 @@ window.addEventListener("drop", (e) => {
   // trying a scene parse first: a 600 MB model failing as "corrupt scene" is
   // a confusing way to learn you dropped the right file in the right place.
   if (/\.(mwt|gguf)$/i.test(f.name)) {
-    f.arrayBuffer()
-      .then((buf) => useModelBuffer(buf, f.name))
-      .catch((err) => setModelStatus(`could not read ${f.name}: ${err.message}`, true));
+    if (local.busy) return;
+    local.busy = true;
+    renderModelList();
+    Promise.resolve().then(() => {
+      MottledModels.checkSize(f.size);
+      return f.arrayBuffer();
+    }).then(buf => useModelBuffer(buf, f.name))
+      .catch(err => setModelStatus(`could not read ${f.name}: ${err.message}`, true))
+      .finally(() => { local.busy = false; renderModelList(); });
   } else {
     loadBlob(f, f.name);
   }
@@ -1576,17 +1582,18 @@ async function useModelBuffer(buf, name) {
   const isGGUF = new DataView(buf).getUint32(0, true) === 0x46554747;
   // A GGUF that this stack cannot fully implement throws here rather than
   // loading and being quietly wrong; let that message reach the user as-is.
-  local.weights = isGGUF ? MottledGGUF.open(buf) : MottledWeights.open(buf);
-  local.name = name;
-  await ensureOps();
-
-  const c = local.weights.config;
-  if (!local.weights.tokenizer) {
+  const candidate = isGGUF ? MottledGGUF.open(buf) : MottledWeights.open(buf);
+  const c = candidate.config;
+  if (!candidate.tokenizer) {
     throw new Error(
       `${name} carries no tokenizer, so a typed prompt cannot be encoded. ` +
       `GGUF files embed one; a .mwt needs to be exported with it.`);
   }
 
+  MottledModels.checkConfig(c);
+  await ensureOps();
+  local.weights = candidate;
+  local.name = name;
   el("capture-row").hidden = false;
   el("captureModel").textContent =
     `${c.numLayers}x${c.hiddenSize} · ${c.architecture || "mwt"}`;
@@ -1623,6 +1630,7 @@ async function loadModelFrom(url, name) {
     // Yield so the status paints before the parse blocks the thread.
     await new Promise((r) => setTimeout(r, 0));
     await useModelBuffer(buf, name);
+    await refreshCached();
   } catch (err) {
     setModelStatus(`could not load ${name}: ${err.message}`, true);
     setProgress(0);
@@ -1728,7 +1736,7 @@ function promptsFromBox() {
 
   el("modelBtn").addEventListener("click", () => {
     const url = el("modelUrl").value.trim();
-    if (url) loadModelFrom(url, url.split("/").pop() || url);
+    if (url) loadModelFrom(url, "custom model");
   });
   el("modelUrl").addEventListener("keydown", (e) => {
     if (e.key === "Enter") el("modelBtn").click();
