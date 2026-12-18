@@ -16,6 +16,7 @@ then open <http://localhost:8000/viewer/>. On startup the viewer tries
 
 Loading a file:
 
+- pick a bundled scene from **MTJ library** (only the selected scene loads), or
 - drag a `.mtj` anywhere onto the page, or
 - click **Open .mtj…**, or
 - pass a page-relative URL: `http://localhost:8000/viewer/?file=samples/single.mtj`.
@@ -23,6 +24,13 @@ Loading a file:
 Files of `kind: "trajectory"` are recognized but not rendered — the viewer
 asks you to export a `kind: "scene"` file instead (scenes carry the projected
 terrain and draped trajectory points; raw trajectories don't).
+
+The Qwen3.5 body-switch scenes are CPU BF16 replays of four prompts from
+the original FP32 pilot. The model picked `send` in all four replays.
+Each scene has its own joint PCA; do not compare their coordinates or
+interpret the logit-lens curves as causal evidence. See the
+[capture record](samples/qwen35-body-switch.capture-meta.json) for the exact
+inputs, model revision and final-logit parity check.
 
 ## Controls
 

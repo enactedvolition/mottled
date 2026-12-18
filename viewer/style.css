@@ -43,7 +43,9 @@ html, body { height: 100%; overflow: hidden; background: var(--color-base);
 #hud-top { top: 12px; left: 12px; max-width: 380px; }
 #title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
 #meta { margin: 3px 0 8px; font-size: 12px; white-space: pre-line; }
-#loadrow { display: flex; align-items: center; gap: 8px; }
+#loadrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#sceneLibrary { min-width: 0; max-width: 100%; }
+#sceneLibraryStatus:not(:empty) { margin-top: 5px; color: var(--color-fg-2); }
 .hint { font-size: 11px; }
 
 button, select {

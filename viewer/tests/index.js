@@ -12,3 +12,4 @@ require("./models.test.js");
 require("./reading.test.js");
 require("./blast.test.js");
 require("./model-policy.test.js");
+require("./scene-library.test.js");

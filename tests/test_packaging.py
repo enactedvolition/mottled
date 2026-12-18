@@ -64,10 +64,15 @@ def test_package_data_covers_every_asset_the_page_asks_for():
 
 
 def test_bundled_samples_are_declared():
-    patterns = SETUPTOOLS["package-data"]["viewer.samples"]
-    samples = list((ROOT / "viewer" / "samples").glob("*.mtj"))
+    from fnmatch import fnmatch
+
+    samples = list((ROOT / "viewer" / "samples").rglob("*.mtj"))
     assert samples, "no bundled scenes to ship"
-    assert any(p.endswith(".mtj") or p == "*" for p in patterns)
+    for sample in samples:
+        package = ".".join(sample.parent.relative_to(ROOT).parts)
+        assert package in SETUPTOOLS["packages"], package
+        assert any(fnmatch(sample.name, p)
+                   for p in SETUPTOOLS["package-data"].get(package, ())), sample
 
 
 def test_console_scripts_point_at_modules_that_ship():

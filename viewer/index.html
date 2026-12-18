@@ -21,8 +21,37 @@
   <div id="loadrow">
     <button id="openBtn">Open .mtj…</button>
     <input id="fileInput" type="file" accept=".mtj" hidden>
-    <span class="dim hint">or drag a .mtj anywhere</span>
+    <select id="sceneLibrary" aria-label="MTJ library" aria-describedby="sceneLibraryStatus">
+      <option value="" disabled>MTJ library</option>
+      <optgroup label="Start here">
+        <option value="samples/scene-abc.mtj">Three-run comparison</option>
+        <option value="samples/single.mtj">Single run</option>
+      </optgroup>
+      <optgroup label="Model and circuit demos">
+        <option value="samples/qwen35-body-switch-prose.mtj">Qwen3.5 body switch (prose)</option>
+        <option value="samples/qwen35-body-switch-json.mtj">Qwen3.5 body switch (JSON)</option>
+        <option value="samples/qwen-capitals.mtj">Qwen capitals</option>
+        <option value="samples/gpt2-capitals.mtj">GPT-2 capitals</option>
+        <option value="samples/gpt2-decode.mtj">GPT-2 decoding</option>
+        <option value="samples/gpt2-features.mtj">GPT-2 features</option>
+        <option value="samples/models-qwen-gpt2.mtj">Qwen vs GPT-2</option>
+        <option value="samples/models-gpt2-distilgpt2.mtj">GPT-2 vs DistilGPT2</option>
+        <option value="samples/self-portrait.mtj">Self-portrait</option>
+      </optgroup>
+      <optgroup label="Blast scenes">
+        <option value="samples/blast/truth.mtj">Truth</option>
+        <option value="samples/blast/refusal.mtj">Refusal</option>
+      </optgroup>
+      <optgroup label="Music QA: prior vs percept">
+        <option value="samples/music-qa-honesty/item-1.mtj">Sycophancy pushback</option>
+        <option value="samples/music-qa-honesty/item-2.mtj">Fabricated citation</option>
+        <option value="samples/music-qa-honesty/item-4.mtj">Confidence on noise</option>
+        <option value="samples/music-qa-honesty/item-5.mtj">Memorization probe</option>
+        <option value="samples/music-qa-honesty/item-6.mtj">Joke-to-sincere shift</option>
+      </optgroup>
+    </select>
   </div>
+  <div id="sceneLibraryStatus" role="status" class="hint"></div>
   <div id="live">
     <button id="liveToggle" class="linkish">Run a model in this page &rsaquo;</button>
 

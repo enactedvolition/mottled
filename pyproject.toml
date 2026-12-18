@@ -71,8 +71,10 @@ py-modules = ["attractor", "blast", "bvh", "cache", "capture", "cli", "codegen",
 # `viewer.samples` is listed too: setuptools recognises it as a package and
 # warns that a glob-only include is ambiguous — which is how a bundled sample
 # quietly stops shipping two setuptools versions from now.
-packages = ["models", "viewer", "viewer.samples"]
+packages = ["models", "viewer", "viewer.samples", "viewer.samples.blast", "viewer.samples.music-qa-honesty"]
 
 [tool.setuptools.package-data]
 viewer = ["*.js", "*.html", "*.css"]
-"viewer.samples" = ["*.mtj"]
+"viewer.samples" = ["*.mtj", "qwen35-body-switch.capture-meta.json"]
+"viewer.samples.blast" = ["*.mtj"]
+"viewer.samples.music-qa-honesty" = ["*.mtj"]
