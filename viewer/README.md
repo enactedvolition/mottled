@@ -29,7 +29,7 @@ The Qwen3.5 body-switch scenes are CPU BF16 replays of four prompts from
 the original FP32 pilot. The model picked `send` in all four replays.
 Each scene has its own joint PCA; do not compare their coordinates or
 interpret the logit-lens curves as causal evidence. See the
-[capture record](samples/qwen35-body-switch.capture-meta.json) for the exact
+[capture record](samples/body-switch/qwen35-body-switch.capture-meta.json) for the exact
 inputs, model revision and final-logit parity check.
 
 ## Controls
