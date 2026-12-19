@@ -28,35 +28,44 @@ paper, repo or release. "The community" is not a recipient.
 
 ## Reversal post: outline only
 
-**Assumption to confirm before drafting:** the reversal is the
-introspection run (`experiments/README.md`, *Result of the registered
-run*). Registered H1 was about *identifying* a written concept. The trained
-model localized it (0.954) and did not identify it (answered "D" to every
-item). Confirm that run is the one meant, and who ran it on what code,
-before any sentence claims "an agent ran it on unmodified code".
+The study is the relation-compatibility transplant study
+([portability.html](https://enactedvolition.github.io/portability.html)).
+Manus AI, an autonomous agent, designed and ran it against Mottled at commit
+`f244c6e`, using the unmodified `capture.HookCapture` and
+`capture.logit_lens`. Every number below is from that page.
 
-1. **The prediction, as registered.** Quote H1 and the decision rule from
-   the commit that registered them, with that commit's hash and date, so a
-   reader can check the order of events.
-2. **The run.** Who ran it, on which commit, on what hardware (Intel Arc
-   140V, bfloat16, 12,586 s). Whether the code changed between registration
-   and run: the *Deviations* section, verbatim.
-3. **What came out.** The table. H1 not supported. Identification collapsed
-   to one letter. Localization learned, and direction-specific against a
-   norm-matched random vector (+0.539 [+0.468, +0.610]).
-4. **Why "backwards" is the right word, and where it is not.** The model
-   learned the half of the task the hypothesis did not care about. It is not
-   a reversed sign on the registered contrast; the contrast was zero.
-5. **The follow-up.** The workspace run, also registered, also null
-   (+0.009 [−0.031, +0.048]), and "neither" of its registered
-   interpretations.
-6. **What publishing it cost.** The result a reader remembers is a null. The
-   caveats (4× strength, one seed, shared structure in the directions) give
-   a critic everything. No positive headline to lead the post with.
-7. **What publishing it bought.** The pre-registration is checkable only if
-   a failure under it gets published as prominently as a success would. The
-   lens experiment's support (section 2 of the overview) is credible partly
-   because this one was published.
-8. **What would change the conclusion.** Identification-only training, a
-   lower strength, a second seed, a second model. Name which of these is
-   planned and which is not.
+1. **The prediction, as registered.** H2: in a final-token residual
+   transplant on Qwen2.5-0.5B-Instruct, a donor from the same factual
+   relation transfers better than one from an unrelated relation. Quote the
+   registration and its date, so a reader can check the order of events.
+2. **The instrument checked first.** The first validation run was stopped
+   and kept on record. BF16 batch-shape numerics made a batch-size-1 state
+   differ from a batch-size-4 self-overwrite by up to 0.25 logits. After the
+   move to batch size 1, all four identity checks read 0.0000. That shows
+   the instrument is consistent. It says nothing about whether the result
+   generalizes.
+3. **It came out backwards.** Same − unrelated mid-band transfer efficiency
+   was −0.290 [−0.363, −0.224], paired sign-flip p = 3.05×10⁻⁵, over 32
+   directional transplants (16 pairs, 8 relations). Unrelated donors scored
+   0.327 against 0.037.
+4. **The controls built to kill it.** The raw logit shift (no division by
+   a ceiling) gave −7.47. Distance rematching gave −0.168, norm rescaling
+   −0.252, and leave-one-relation-out −0.309 to −0.271. Every row is
+   negative.
+5. **What it does not show.** H1 (decoding precedes control) is not
+   formally supported under its own gate. The study's own ladder gives 72%
+   for the statistical claim, 38% for the mechanistic story and 18% for
+   scale. One alternative survives: same-relation states sit closer in
+   hidden space, so the transplant changes less. There is no independent
+   replication.
+6. **What publishing it cost.** The headline is that the tool's first
+   external user got the opposite of what they predicted, and that the
+   finding comes from an agent, not a lab. A critic can read it as
+   unreliable on both counts.
+7. **What publishing it bought.** A preregistration is checkable only if a
+   reversal gets published as prominently as a confirmation would. The
+   failed first run is kept, not deleted. The site's evidence ledger states
+   the result as "single study, unreplicated" right next to the number.
+8. **What would change the conclusion.** The page's falsifiers: a fresh
+   hashed CounterFact frame, Qwen2.5-1.5B/7B or Qwen3-8B, token-mass gating,
+   locality checks. Say which of these is planned and which is not.
