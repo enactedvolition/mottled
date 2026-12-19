@@ -1,4 +1,4 @@
-# Mottled: what it is, and what five measurements with it showed
+# Mottled: what it is, and what six measurements with it showed
 
 Mottled is a viewer for the residual stream. It captures a model's hidden
 state at every layer and token, flattens the states onto one 2-D terrain, and
@@ -102,7 +102,28 @@ it was trained on, preprocessing included. `sae.fit_report` measures
 reconstruction error and firing density per layer instead of trusting the
 label. On a good fit it finds the SAE's training layer on its own: layer 8.
 
-## 2. The tuned lens anticipates patch effects better than the raw lens
+## 2. An outside agent's pre-registered study came out backwards
+
+The first external causal result produced with Mottled was not mine.
+Manus AI, an autonomous agent, designed and ran a residual-state transplant
+study on Qwen2.5-0.5B-Instruct. It used Mottled's unmodified
+`capture.HookCapture` and `capture.logit_lens` at commit `f244c6e`. The
+registered prediction was that a donor state from the same factual relation
+would transfer better than one from an unrelated relation. It went the
+other way: same − unrelated mid-band transfer efficiency was −0.290
+[−0.363, −0.224], paired sign-flip p = 3.05×10⁻⁵, over 32 directional
+transplants. The result held under raw-logit, distance-rematching, norm and
+leave-one-relation-out controls.
+
+The agent stopped its first validation run because BF16 batch-shape
+numerics made a patched state differ from the captured one by up to 0.25
+logits. It kept that run on record and restarted at batch size 1, where
+every identity check read 0.0000. That shows the instrument is consistent,
+not that the result generalizes. It is a single study, unreplicated, and
+the findings and confidence levels are the agent's
+([write-up](https://enactedvolition.github.io/portability.html)).
+
+## 3. The tuned lens anticipates patch effects better than the raw lens
 
 This experiment was pre-registered: the plan was committed before any GPT-2
 number existed ([`experiments/README.md`](../experiments/README.md)).
@@ -124,7 +145,7 @@ with 40 test documents.
   model's belief at that layer. The patches show sufficiency, not mechanism.
   The result covers one model, one corpus, one position and top-1 targets.
 
-## 3. A basin has to beat a null, and on GPT-2 none has been testable yet
+## 4. A basin has to beat a null, and on GPT-2 none has been testable yet
 
 The terrain makes concentrations of states look like basins. Mottled now
 tests one before calling it anything (`mottled basin`, or the explorer's
@@ -145,7 +166,7 @@ The criterion is fixed in code: 200 surrogates, α = 0.05.
 A survivor would show a state concentration region that step sizes do not
 explain, in that run. It would not show the model uses it.
 
-## 4. A pre-registered introspection test came out "where, not what"
+## 5. A pre-registered introspection test came out "where, not what"
 
 On Qwen2.5-1.5B-Instruct, a concept direction was written into the residual
 stream mid-passage. After one pass of LoRA training, the model was asked
@@ -172,7 +193,7 @@ The limits: one model, one layer, one strength and one seed. The injected
 vector was 4× the median state norm, because the strength rule failed its
 own criterion and the registered fallback applied.
 
-## 5. The fidelity flag measures within-layer neighbors, against chance
+## 6. The fidelity flag measures within-layer neighbors, against chance
 
 An earlier flag read pooled preservation, which mixes in neighbors from
 other layers. With per-layer offsets added to mimic GPT-2's layer

@@ -23,5 +23,5 @@ the long post.
 
 I found this in my own tool, a residual-stream trajectory viewer that prints
 its projection's distortion on the picture. The long post also covers a
-pre-registered lens experiment, a null for "basins", and what none of it
-shows: https://github.com/enactedvolition/mottled/blob/main/docs/overview.md
+pre-registered lens experiment, an outside agent's study whose prediction
+reversed, a null for "basins", and what none of it shows: https://github.com/enactedvolition/mottled/blob/main/docs/overview.md
