@@ -196,3 +196,41 @@ def test_gpt2_self_patch_identity_and_last_layer_positive_control():
         observed = patching.log_odds(p.logits[0], y) - patching.log_odds(base.logits[0], y)
         predicted = patching.log_odds(z[1], y) - patching.log_odds(z[0], y)
         assert abs(predicted - observed) <= exp.POSITIVE_CONTROL_TOL
+
+
+def test_patch_from_run_tracks_both_sites_and_reuses_readout(model):
+    recipient = patching.clean(model, IDS, readout=[0, -1])
+    donor = patching.clean(model, OTHER_IDS[:-2])
+    p = patching.patch_from_run(model, recipient, donor, 2, recipient_token=-2)
+    expected = patching.patch(model, IDS, 2, -2, donor.hidden[2, -1],
+                              readout=recipient.readout, clean_run=recipient)
+    np.testing.assert_array_equal(p.logits, expected.logits)
+    assert p.clean is recipient
+    rec = p.provenance
+    assert rec["recipient"]["position"] == len(IDS) - 2
+    assert rec["donor"]["position"] == len(donor.input_ids) - 1
+    assert "input_ids" not in rec and "donor_ids" not in rec
+    assert rec["edit"] == expected.provenance["edit"]
+    json.dumps(rec)
+    full = patching.patch_from_run(model, recipient, donor, 2, include_ids=True)
+    assert full.provenance["input_ids"] == list(IDS)
+    assert full.provenance["donor_ids"] == list(donor.input_ids)
+
+
+def test_same_vector_different_donor_prompts(model):
+    r = patching.clean(model, IDS)
+    s = patching.clean(model, IDS[:-1])
+    a, b = [patching.patch_from_run(model, r, d, 0, donor_token=0).provenance
+            for d in (r, s)]
+    assert a["edit"] == b["edit"]
+    assert a["donor"]["input_sha256"] != b["donor"]["input_sha256"]
+
+
+def test_patch_from_run_checks_labels_and_bounds(model):
+    r = patching.clean(model, IDS)
+    with pytest.raises(ValueError, match="checkpoint"):
+        patching.patch_from_run(model, r, r, 1, recipient_checkpoint="a", donor_checkpoint="b")
+    with pytest.raises(ValueError, match="positions"):
+        patching.patch_from_run(model, r, r, 1, donor_token=len(IDS))
+    with pytest.raises(ValueError, match="layer"):
+        patching.patch_from_run(model, r, r, -1)

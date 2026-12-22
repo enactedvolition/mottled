@@ -978,3 +978,26 @@ single-token atoms, no training.
 To rebuild: download and verify the tarball, extract it into an empty
 directory, then
 `python -I experiments/make_sotu_corpus.py <dir>/package experiments/sotu_corpus.jsonl`.
+
+## Copy a state between clean runs
+
+From a source checkout, pass exact token IDs from the same frozen checkpoint.
+Layer 0 is the embedding stream. Layer 12 is the output of block 11.
+
+```python
+from experiments.patching import clean, patch_from_run
+
+recipient = clean(model, recipient_ids)
+donor = clean(model, donor_ids)
+result = patch_from_run(model, recipient, donor, layer=12)
+```
+
+The default copies the final donor token to the final recipient token.
+Set `donor_token` and `recipient_token` independently for other positions.
+The result keeps the recipient's readout. Provenance records both input
+digests and resolved positions, plus the edit digest. Optional
+`donor_checkpoint` and `recipient_checkpoint` labels must agree when both
+are supplied. The caller remains responsible for identifying the weights.
+Only use `include_ids=True` to record both token sequences when appropriate.
+Even by default, treat hashes as sensitive and remember that
+`result.clean.input_ids` still contains the recipient sequence.
