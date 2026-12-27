@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### A local model that can read its own trajectory
+- **`models/llamacpp.py`** produces trajectories from a GGUF model running in
+  PrismML's llama.cpp, using the states of the decode that wrote the text. The
+  logit lens is streamed from the file, Bonsai's rotated head included, and
+  refuses to report if its last layer disagrees with the model's own output.
+- **`experiments/self_reading.py`** gives that model `read_trajectory`, a tool
+  that runs Mottled on its reasoning so far. `--sham` shuffles the readings on
+  a sealed coin flip, the control for whether they are used at all.
+
 ## 0.3.0 — 2026-12-01
 
 ### The two trust-signal gaps #62 left, and the basin prose #76 left
