@@ -30,6 +30,7 @@ import numpy as np
 from trajectory import StateTrajectory
 
 P, I, U, F, B, Z = C.c_void_p, C.c_int32, C.c_uint32, C.c_float, C.c_bool, C.c_size_t
+DIRECT_IO = 4       # LLAMA_LOAD_MODE_DIRECT_IO
 HOLD = 256          # tokens whose states stay in memory (a 27B's are 1.3 MB each)
 CHUNK = 4096        # vocabulary rows dequantised at a time
 HEAD_TOL = 0.05     # nats: readout of the last block vs the model's own output
@@ -271,6 +272,9 @@ class Engine:
             raise RuntimeError("this llama.cpp build lays out its parameters differently "
                                "from prism-b12397-30256a2; refusing to guess")
         mp.n_gpu_layers = n_gpu_layers
+        # the default maps the file, which on a shared-memory GPU holds the model
+        # in RAM twice while it loads
+        mp.load_mode = DIRECT_IO
         self.model = lib.llama_model_load_from_file(str(path).encode(), mp)
         if not self.model:
             raise RuntimeError(f"llama.cpp could not load {path}")
