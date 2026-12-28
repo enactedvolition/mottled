@@ -254,13 +254,22 @@ def explain(report: BasinReport, traj: StateTrajectory, quality=None) -> str:
         )
     else:
         a, b = report.layer_range
-        parts.append(
+        made_of = (
             f"**What it is made of** — **{report.n_members} of {report.n_states}** "
             f"states (across every token in the run, not just `{tok}`) sit above "
             f"{report.member_threshold:.0%} of peak density: layers {a}–{b}, "
             f"with {report.late_share:.0%} of members from the second half of "
             f"the stack."
         )
+        if report.member_share > MAX_REGION_SHARE:
+            # the usual case on real runs (57-87% of states, five GPT-2
+            # prompts): the prose must not describe a region that is not one
+            made_of += (
+                f" That is most of the picture: the plateau of a smooth density, "
+                f"not a region some states reach and others do not. Above "
+                f"{MAX_REGION_SHARE:.0%} of the states there is no concentration "
+                f"to test, and the basin null does not test it.")
+        parts.append(made_of)
 
     meaning = []
     if report.top_token is not None and report.readout_stable_from is not None:

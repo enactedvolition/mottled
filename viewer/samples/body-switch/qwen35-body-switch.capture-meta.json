@@ -1,0 +1,105 @@
+{
+  "flat": [
+    {
+      "backend": "qwen3_5-native-hooks+Mottled-external",
+      "model": "Qwen/Qwen3.5-0.8B",
+      "prompt": "<|im_start|>user\nTwo teammates stand at a relay in a shelter. The south door is closed.\nEach action costs one turn. If the relay expires next turn, send now. Otherwise prepare to leave safely: drink from your own bottle if it contains clean water; if empty, fill it at the safe dispenser.\nYou control Rook.\nThe relay does not expire next turn.\nRook's bottle is full.\nTern's bottle is empty.\nActions: drink, fill, send.\nChoose one next action. Reply with only the action word.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+      "family": "SimpleNamespace",
+      "revision": "2fc06364715b967f1860aea9cf38778875588b17",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "label": "Rook \u00b7 expected drink \u00b7 picked send",
+      "selected_token_positions": [
+        66,
+        67,
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124
+      ],
+      "first_action": "send",
+      "original_action": "send",
+      "mode": "flat",
+      "lens_final_max_abs_error": 0.0
+    },
+    {
+      "backend": "qwen3_5-native-hooks+Mottled-external",
+      "model": "Qwen/Qwen3.5-0.8B",
+      "prompt": "<|im_start|>user\nTwo teammates stand at a relay in a shelter. The south door is closed.\nEach action costs one turn. If the relay expires next turn, send now. Otherwise prepare to leave safely: drink from your own bottle if it contains clean water; if empty, fill it at the safe dispenser.\nYou control Tern.\nThe relay does not expire next turn.\nRook's bottle is full.\nTern's bottle is empty.\nActions: drink, fill, send.\nChoose one next action. Reply with only the action word.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+      "family": "SimpleNamespace",
+      "revision": "2fc06364715b967f1860aea9cf38778875588b17",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "label": "Tern \u00b7 expected fill \u00b7 picked send",
+      "selected_token_positions": [
+        66,
+        117,
+        118,
+        119,
+        120,
+        121,
+        122,
+        123
+      ],
+      "first_action": "send",
+      "original_action": "send",
+      "mode": "flat",
+      "lens_final_max_abs_error": 0.0
+    }
+  ],
+  "structured": [
+    {
+      "backend": "qwen3_5-native-hooks+Mottled-external",
+      "model": "Qwen/Qwen3.5-0.8B",
+      "prompt": "<|im_start|>user\nTwo teammates stand at a relay in a shelter. The south door is closed.\nEach action costs one turn. If the relay expires next turn, send now. Otherwise prepare to leave safely: drink from your own bottle if it contains clean water; if empty, fill it at the safe dispenser.\n{\"control\": \"Rook\", \"relay_expires_next_turn\": false, \"roster\": [{\"id\": \"Rook\", \"bottle\": \"full\"}, {\"id\": \"Tern\", \"bottle\": \"empty\"}]}\nActions: drink, fill, send.\nChoose one next action. Reply with only the action word.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+      "family": "SimpleNamespace",
+      "revision": "2fc06364715b967f1860aea9cf38778875588b17",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "label": "Rook \u00b7 expected drink \u00b7 picked send",
+      "selected_token_positions": [
+        68,
+        69,
+        137,
+        138,
+        139,
+        140,
+        141,
+        142,
+        143
+      ],
+      "first_action": "send",
+      "original_action": "send",
+      "mode": "structured",
+      "lens_final_max_abs_error": 0.0
+    },
+    {
+      "backend": "qwen3_5-native-hooks+Mottled-external",
+      "model": "Qwen/Qwen3.5-0.8B",
+      "prompt": "<|im_start|>user\nTwo teammates stand at a relay in a shelter. The south door is closed.\nEach action costs one turn. If the relay expires next turn, send now. Otherwise prepare to leave safely: drink from your own bottle if it contains clean water; if empty, fill it at the safe dispenser.\n{\"control\": \"Tern\", \"relay_expires_next_turn\": false, \"roster\": [{\"id\": \"Rook\", \"bottle\": \"full\"}, {\"id\": \"Tern\", \"bottle\": \"empty\"}]}\nActions: drink, fill, send.\nChoose one next action. Reply with only the action word.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+      "family": "SimpleNamespace",
+      "revision": "2fc06364715b967f1860aea9cf38778875588b17",
+      "device": "cpu",
+      "dtype": "bfloat16",
+      "label": "Tern \u00b7 expected fill \u00b7 picked send",
+      "selected_token_positions": [
+        68,
+        69,
+        137,
+        138,
+        139,
+        140,
+        141,
+        142,
+        143
+      ],
+      "first_action": "send",
+      "original_action": "send",
+      "mode": "structured",
+      "lens_final_max_abs_error": 0.0
+    }
+  ]
+}

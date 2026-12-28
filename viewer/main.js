@@ -905,6 +905,8 @@ const ui = {
   layerLabel: document.getElementById("layerLabel"),
   openBtn: document.getElementById("openBtn"),
   fileInput: document.getElementById("fileInput"),
+  sceneLibrary: document.getElementById("sceneLibrary"),
+  sceneLibraryStatus: document.getElementById("sceneLibraryStatus"),
   hudTop: document.getElementById("hud-top"),
   runsHead: document.getElementById("runs-head"),
   blastPanel: document.getElementById("blast-panel"),
@@ -1209,9 +1211,11 @@ function applyBlastLayout() {
   }
   // the inspector's nbhd line and the reading panel's fidelity are this
   // layout's. A blast layout's quality is already scored within each layer
-  // (blast._quality), against the plain cut as before: no chance level.
+  // (blast._quality); it is cut at its chance level where the scene records
+  // one, and at the plain cut in older scenes, which do not.
   run.quality = lay.quality;
-  run.layerFidelity = lay.quality ? { preservation: lay.quality, k: null, chance: null } : null;
+  run.layerFidelity = lay.quality
+    ? { preservation: lay.quality, k: lay.k, chance: lay.chance } : null;
   state.blast.colour = MTJ.blastColourLabel(state.scene.blast, lay,
                                             state.blast.chosen, state.blast.colour);
 }
@@ -1371,7 +1375,9 @@ ui.curveToken.addEventListener("change", () => {
 });
 ui.openBtn.addEventListener("click", () => ui.fileInput.click());
 ui.fileInput.addEventListener("change", () => {
-  if (ui.fileInput.files[0]) loadBlob(ui.fileInput.files[0], ui.fileInput.files[0].name);
+  const file = ui.fileInput.files[0];
+  ui.fileInput.value = ""; // allow reopening the same file
+  if (file) loadBlob(file, file.name);
 });
 
 // camera controls
@@ -1492,38 +1498,78 @@ window.addEventListener("drop", (e) => {
   // trying a scene parse first: a 600 MB model failing as "corrupt scene" is
   // a confusing way to learn you dropped the right file in the right place.
   if (/\.(mwt|gguf)$/i.test(f.name)) {
-    f.arrayBuffer()
-      .then((buf) => useModelBuffer(buf, f.name))
-      .catch((err) => setModelStatus(`could not read ${f.name}: ${err.message}`, true));
+    if (local.busy) return;
+    local.busy = true;
+    renderModelList();
+    Promise.resolve().then(() => {
+      MottledModels.checkSize(f.size);
+      return f.arrayBuffer();
+    }).then(buf => useModelBuffer(buf, f.name))
+      .catch(err => setModelStatus(`could not read ${f.name}: ${err.message}`, true))
+      .finally(() => { local.busy = false; renderModelList(); });
   } else {
     loadBlob(f, f.name);
   }
 });
 
 // ---------------------------------------------------------------- loading
-function loadBuffer(buf, name) {
+const libraryPaths = new Set(Array.from(ui.sceneLibrary.options, (option) => option.value));
+let activeLibraryPath = "";
+let sceneRequest = 0;
+
+function tagScene(path = "") {
+  activeLibraryPath = libraryPaths.has(path) ? path : "";
+  ui.sceneLibrary.value = activeLibraryPath;
+  ui.sceneLibraryStatus.textContent = "";
+}
+
+function loadBuffer(buf, name, path = "", inlineError = false) {
   try {
     setScene(MTJ.loadScene(buf));
-  } catch (err) {
-    showMessage(`${name}: ${err.message}`, err.kind !== "trajectory");
-    console.warn(err);
-  }
-}
-function loadBlob(blob, name) {
-  blob.arrayBuffer().then((buf) => loadBuffer(buf, name))
-    .catch((err) => showMessage(`could not read ${name}: ${err.message}`, true));
-}
-async function loadURL(url, quiet) {
-  try {
-    const res = await fetch(url); // relative to the page
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    loadBuffer(await res.arrayBuffer(), url);
+    tagScene(path);
     return true;
   } catch (err) {
-    if (!quiet) showMessage(`could not fetch ${url}: ${err.message}`, true);
+    if (inlineError) ui.sceneLibraryStatus.textContent = `Could not open scene: ${err.message}`;
+    else showMessage(`${name}: ${err.message}`, err.kind !== "trajectory");
+    console.warn(err);
     return false;
   }
 }
+async function loadBlob(blob, name) {
+  const request = ++sceneRequest;
+  tagScene(activeLibraryPath);
+  try {
+    const buf = await blob.arrayBuffer();
+    if (request === sceneRequest) loadBuffer(buf, name);
+  } catch (err) {
+    if (request === sceneRequest) showMessage(`could not read ${name}: ${err.message}`, true);
+  }
+}
+async function loadURL(url, quiet, fromLibrary = false) {
+  const request = ++sceneRequest;
+  try {
+    const res = await fetch(url); // relative to the page
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = await res.arrayBuffer();
+    if (request !== sceneRequest) return;
+    if (!loadBuffer(buf, url, url, fromLibrary)) ui.sceneLibrary.value = activeLibraryPath;
+  } catch (err) {
+    if (request !== sceneRequest) return;
+    ui.sceneLibrary.value = activeLibraryPath;
+    if (fromLibrary) ui.sceneLibraryStatus.textContent = `Could not fetch scene: ${err.message}`;
+    else if (!quiet) showMessage(`could not fetch ${url}: ${err.message}`, true);
+  }
+}
+ui.sceneLibrary.addEventListener("change", () => {
+  const path = ui.sceneLibrary.value;
+  if (!path) {
+    ++sceneRequest;
+    tagScene(activeLibraryPath);
+    return;
+  }
+  ui.sceneLibraryStatus.textContent = "Loading scene…";
+  void loadURL(path, false, true);
+});
 
 // ------------------------------------------------- in-browser capture
 // The viewer can run the model itself: weights are fetched into the page
@@ -1574,17 +1620,18 @@ async function useModelBuffer(buf, name) {
   const isGGUF = new DataView(buf).getUint32(0, true) === 0x46554747;
   // A GGUF that this stack cannot fully implement throws here rather than
   // loading and being quietly wrong; let that message reach the user as-is.
-  local.weights = isGGUF ? MottledGGUF.open(buf) : MottledWeights.open(buf);
-  local.name = name;
-  await ensureOps();
-
-  const c = local.weights.config;
-  if (!local.weights.tokenizer) {
+  const candidate = isGGUF ? MottledGGUF.open(buf) : MottledWeights.open(buf);
+  const c = candidate.config;
+  if (!candidate.tokenizer) {
     throw new Error(
       `${name} carries no tokenizer, so a typed prompt cannot be encoded. ` +
       `GGUF files embed one; a .mwt needs to be exported with it.`);
   }
 
+  MottledModels.checkConfig(c);
+  await ensureOps();
+  local.weights = candidate;
+  local.name = name;
   el("capture-row").hidden = false;
   el("captureModel").textContent =
     `${c.numLayers}x${c.hiddenSize} · ${c.architecture || "mwt"}`;
@@ -1621,6 +1668,7 @@ async function loadModelFrom(url, name) {
     // Yield so the status paints before the parse blocks the thread.
     await new Promise((r) => setTimeout(r, 0));
     await useModelBuffer(buf, name);
+    await refreshCached();
   } catch (err) {
     setModelStatus(`could not load ${name}: ${err.message}`, true);
     setProgress(0);
@@ -1682,7 +1730,9 @@ async function captureLocally(prompts) {
         return new Promise((r) => setTimeout(r, 0));
       },
     });
+    ++sceneRequest; // an older file response must not replace this capture
     setScene(scene);
+    tagScene();
     el("captureHint").textContent =
       `${scene.runs.length} run${scene.runs.length > 1 ? "s" : ""} captured`;
   } catch (err) {
@@ -1726,7 +1776,7 @@ function promptsFromBox() {
 
   el("modelBtn").addEventListener("click", () => {
     const url = el("modelUrl").value.trim();
-    if (url) loadModelFrom(url, url.split("/").pop() || url);
+    if (url) loadModelFrom(url, "custom model");
   });
   el("modelUrl").addEventListener("keydown", (e) => {
     if (e.key === "Enter") el("modelBtn").click();
@@ -1774,7 +1824,10 @@ function promptsFromBox() {
         body: JSON.stringify({ prompts }),
       });
       if (!res.ok) throw new Error((await res.json()).error || `HTTP ${res.status}`);
-      loadBuffer(await res.arrayBuffer(), prompts[0]);
+      const buf = await res.arrayBuffer();
+      ++sceneRequest;
+      tagScene(activeLibraryPath);
+      loadBuffer(buf, prompts[0]);
     } catch (err) {
       showMessage(`capture failed: ${err.message}`, true);
     } finally {

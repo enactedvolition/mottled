@@ -427,6 +427,8 @@ def _blast_manifest(record: dict, w: _Writer) -> dict:
             "projected": list(b.projected),
             "arrays": {k: w.add(f"blast.{i}.{k}", v) for k, v in b.arrays.items()},
             "params": _jsonable(b.params),
+            # additive: older scenes have neither, and readers keep the plain cut
+            **({"k": int(b.k), "chance": float(b.chance)} if b.k is not None else {}),
         })
     return {"schema": "mottled-blast/1", "layouts": layouts,
             "skipped": list(record.get("skipped", [])),

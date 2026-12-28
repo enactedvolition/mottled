@@ -16,6 +16,7 @@ then open <http://localhost:8000/viewer/>. On startup the viewer tries
 
 Loading a file:
 
+- pick a bundled scene from **MTJ library** (only the selected scene loads), or
 - drag a `.mtj` anywhere onto the page, or
 - click **Open .mtj…**, or
 - pass a page-relative URL: `http://localhost:8000/viewer/?file=samples/single.mtj`.
@@ -23,6 +24,13 @@ Loading a file:
 Files of `kind: "trajectory"` are recognized but not rendered — the viewer
 asks you to export a `kind: "scene"` file instead (scenes carry the projected
 terrain and draped trajectory points; raw trajectories don't).
+
+The Qwen3.5 body-switch scenes are CPU BF16 replays of four prompts from
+the original FP32 pilot. The model picked `send` in all four replays.
+Each scene has its own joint PCA; do not compare their coordinates or
+interpret the logit-lens curves as causal evidence. See the
+[capture record](samples/body-switch/qwen35-body-switch.capture-meta.json) for the exact
+inputs, model revision and final-logit parity check.
 
 ## Controls
 
@@ -131,3 +139,28 @@ The colouring, rings and readout text are pure helpers in `mtj.js`
 - `main.js`, `index.html`, `style.css` — the viewer app.
 - `tests/parser.test.js` — run with `node --test viewer/tests/` from the
   repo root.
+
+## Model loading policy
+
+The picker accepts files up to 1.5 GiB. That ceiling applies to input bytes.
+The browser also needs space for the download chunks, assembled buffer, hashing,
+decoded tensors and inference. Smaller devices may run out of memory below it.
+Parsing still runs on the main thread. These checks do not sandbox the viewer.
+
+Catalog URLs pin a repository revision. Update the revision, exact byte count
+and SHA-256 together after reviewing and hashing the new file. The browser
+checks the length and digest of downloads and cache hits. A bad cache entry
+is evicted and the load fails. Retry to download again. Existing entries
+under old URLs may remain in browser storage until cleared.
+
+Custom weights have no trusted digest. Check their source independently.
+Use a file drop or a CORS-enabled direct HTTPS URL (HTTP on loopback is
+allowed for development). Redirecting custom links, including many Hub
+links, require downloading the file first and dropping it into the viewer.
+The picker omits credentials and referrers and does not persist custom
+downloads. The model host still sees the request. Catalog redirects are
+allowed because the final bytes must match the pinned digest.
+
+Run `node --test viewer/tests/` and `python -m pytest tests/test_gguf_conformance.py`
+for offline regression checks. The scheduled workflow also runs these suites
+on demand and treats empty suites and skipped cases as failures.

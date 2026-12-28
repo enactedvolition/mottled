@@ -475,6 +475,25 @@ def cmd_export_blast(args, ctx: Ctx) -> int:
     return 0
 
 
+def _inspect_fidelity(run: dict, arrays: dict) -> dict | None:
+    """What the low-fidelity flag reads, as the explorer and viewer read it
+    (`projection.fidelity_basis`): the run's within-layer preservation with
+    its k and chance level when the scene carries it, else the pooled
+    `quality`, labelled pooled. `quality_mean` stays the pooled score."""
+    from projection import fidelity_summary
+
+    lf = run.get("layer_fidelity") or {}
+    within = arrays.get(lf.get("preservation"))
+    if within is not None:
+        chance = float(lf.get("chance") or 0.0)
+        return {"metric": "within-layer", "k": lf.get("k"),
+                **fidelity_summary(within, chance=chance)}
+    pooled = arrays.get(run.get("quality"))
+    if pooled is None:
+        return None
+    return {"metric": "pooled", "k": None, **fidelity_summary(pooled)}
+
+
 def _inspect_summary(name: str, index: int, manifest: dict, arrays: dict) -> dict:
     import numpy as np
 
@@ -503,6 +522,7 @@ def _inspect_summary(name: str, index: int, manifest: dict, arrays: dict) -> dic
                 "tokens": len(run.get("tokens", [])),
                 "trajectories": int(pts.shape[0]) if pts is not None else None,
                 "quality_mean": mean(q) if q is not None else None,
+                "fidelity": _inspect_fidelity(run, arrays),
                 "entropy_final_mean": mean(ent[-1]) if ent is not None else None,
                 "layers_present": sorted(k for k in ("entropy", "quality", "attention",
                                                      "topk", "inspector", "features",
@@ -559,6 +579,7 @@ def _inspect_states(name: str, index: int, manifest: dict, arrays: dict):
         tokens = run.get("tokens", [])
         ent = arrays.get(run.get("entropy"))
         q = arrays.get(run.get("quality"))
+        lf = arrays.get((run.get("layer_fidelity") or {}).get("preservation"))
         pts = arrays.get(run.get("points"))
         feats = run.get("features") or {}
         fid, fact = arrays.get(feats.get("top_id")), arrays.get(feats.get("top_act"))
@@ -570,6 +591,8 @@ def _inspect_states(name: str, index: int, manifest: dict, arrays: dict):
                 rec = {**base, "run": run.get("label"), "layer": l, "token": t,
                        "text": text, "entropy": num(ent, l, t),
                        "quality": num(q, l, t), "top1": tok, "top1_p": p}
+                if lf is not None:
+                    rec["layer_fidelity"] = num(lf, l, t)
                 if per_token and l < pts.shape[1]:
                     rec.update(x=num(pts, t, l, 0), y=num(pts, t, l, 1),
                                z=num(pts, t, l, 2))
@@ -597,7 +620,13 @@ def _format_summary(s: dict) -> str:
             head += f", terrain {'x'.join(map(str, s['terrain']))}"
         lines.append(head)
         for r in s["runs"]:
-            q = f"  preservation {r['quality_mean']:.3f}" if r["quality_mean"] is not None else ""
+            f = r.get("fidelity")
+            q = "" if f is None else (
+                f"  within-layer preservation {f['mean']:.3f} (k={f['k']}, chance "
+                f"{f['chance']:.3f}; {f['low_fraction']:.0%} below)"
+                if f["metric"] == "within-layer" else
+                f"  pooled preservation {f['mean']:.3f} ({f['low_fraction']:.0%} below "
+                f"{f['low_fidelity']:g})")
             lines.append(f"  {r['label']}  {r['model'] or '?'}  {r['layers']} layers x "
                          f"{r['tokens']} tokens{q}  {json.dumps(r['prompt'])}")
     else:

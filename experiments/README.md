@@ -15,6 +15,7 @@ until the research requirements settle. Run from the repository root
 | `introspection.py` | Can a model learn to report a concept written into its residual stream? (pre-registered below) |
 | `jacobian_lens.py` | Fits a Jacobian lens (the corpus-averaged Jacobian to the last state) as a tuned-lens directory; `--backward lrp` fits the R-lens |
 | `introspection_workspace.py` | Does the Jacobian-lens component of the introspection concept directions reach report? (pre-registered below) |
+| `self_reading.py` | Chat with a local GGUF model that can end its turn with a call to have Mottled read its last tokens (up to 64), then carry on; `--sham` is the shuffled control |
 
 ## `patching.py`
 
@@ -978,3 +979,26 @@ single-token atoms, no training.
 To rebuild: download and verify the tarball, extract it into an empty
 directory, then
 `python -I experiments/make_sotu_corpus.py <dir>/package experiments/sotu_corpus.jsonl`.
+
+## Copy a state between clean runs
+
+From a source checkout, pass exact token IDs from the same frozen checkpoint.
+Layer 0 is the embedding stream. Layer 12 is the output of block 11.
+
+```python
+from experiments.patching import clean, patch_from_run
+
+recipient = clean(model, recipient_ids)
+donor = clean(model, donor_ids)
+result = patch_from_run(model, recipient, donor, layer=12)
+```
+
+The default copies the final donor token to the final recipient token.
+Set `donor_token` and `recipient_token` independently for other positions.
+The result keeps the recipient's readout. Provenance records both input
+digests and resolved positions, plus the edit digest. Optional
+`donor_checkpoint` and `recipient_checkpoint` labels must agree when both
+are supplied. The caller remains responsible for identifying the weights.
+Only use `include_ids=True` to record both token sequences when appropriate.
+Even by default, treat hashes as sensitive and remember that
+`result.clean.input_ids` still contains the recipient sequence.

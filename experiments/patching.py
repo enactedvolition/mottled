@@ -22,7 +22,9 @@ A patch effect shows sufficiency under the tested conditions, not mechanism
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import dataclass, replace
 
 import numpy as np
 import torch
@@ -120,6 +122,42 @@ def patch(model, input_ids, layer: int, position: int, value, readout=-1,
         provenance={**model_record(model), "input_ids": list(ids), "readout": list(keep),
                     "site": {"layer": int(layer), "position": position},
                     "edit": edit.record()})
+
+
+def patch_from_run(model, recipient: Run, donor: Run, layer: int, *,
+                   recipient_token: int = -1, donor_token: int = -1,
+                   recipient_checkpoint: str | None = None,
+                   donor_checkpoint: str | None = None, include_ids: bool = False) -> Patch:
+    """Copy one donor state and reuse the recipient's clean logits and readout.
+
+    Positions resolve independently. Checkpoint labels are caller assertions.
+    Use runs from the same model and weights. Omitting raw ids from provenance
+    does not anonymize hashes or remove the input ids stored in Patch.clean.
+    """
+    if (recipient_checkpoint and donor_checkpoint
+            and recipient_checkpoint != donor_checkpoint):
+        raise ValueError("checkpoint labels differ")
+    if not 0 <= layer < donor.hidden.shape[0]:
+        raise ValueError(f"layer {layer} outside donor run")
+
+    def site(run, token, checkpoint):
+        (position,) = _positions(token, len(run.input_ids))
+        encoded = json.dumps(run.input_ids, separators=(",", ":")).encode()
+        return {"input_sha256": hashlib.sha256(encoded).hexdigest(),
+                "token_count": len(run.input_ids), "position": position,
+                "layer": int(layer), "checkpoint": checkpoint}
+
+    source = site(donor, donor_token, donor_checkpoint)
+    target = site(recipient, recipient_token, recipient_checkpoint)
+    result = patch(model, recipient.input_ids, layer, target["position"],
+                   donor.hidden[layer, source["position"]], readout=recipient.readout,
+                   clean_run=recipient)
+    record = dict(result.provenance, recipient=target, donor=source)
+    if include_ids:
+        record["donor_ids"] = list(donor.input_ids)
+    else:
+        record.pop("input_ids")
+    return replace(result, provenance=record)
 
 
 def lens_logits(model, states, lens=None) -> np.ndarray:
