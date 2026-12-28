@@ -319,7 +319,8 @@ streamed, for models too big  ─┘
 - **A GGUF model on your own machine.** `models/llamacpp.py` reads the residual
   stream of a model running in PrismML's llama.cpp build, during the decode that
   writes the text. `experiments/self_reading.py` hands that model Mottled as a
-  tool, to call on its own reasoning mid-reply.
+  tool: it ends its turn with a call, gets readings of the last tokens it wrote
+  (up to 64), and carries on in a new turn with them in context.
 - **Closed models**, honestly bounded. `models/logprobs.py` turns a hosted
   API's top-k logprobs into a *degraded* trajectory: there is no residual
   stream, so depth is unavailable and the animated axis becomes decode time.

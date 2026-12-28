@@ -8,7 +8,9 @@
   logit lens is streamed from the file, Bonsai's rotated head included, and
   refuses to report if its last layer disagrees with the model's own output.
 - **`experiments/self_reading.py`** gives that model `read_trajectory`, a tool
-  that runs Mottled on its reasoning so far. `--sham` shuffles the readings on
+  that runs Mottled on the last tokens it wrote (up to 64). The reading comes
+  when the model ends its turn with the call, and the reply resumes in a new
+  turn. `--sham` shuffles the readings on
   a sealed coin flip, the control for whether they are used at all.
 
 ## 0.3.0 — 2026-12-01

@@ -1,9 +1,12 @@
-"""A model that can call Mottled on the reasoning it is in the middle of.
+"""A model that can stop to have Mottled read what it just wrote, then go on.
 
 The model writes; every generated token's residual stream is held
 (`models/llamacpp.py`). When it calls `read_trajectory`, Mottled measures the
 last stretch of its own tokens and the measurements come back as the tool
 result, in the same context, so the reasoning that follows can use them.
+It is an ordinary tool turn, not a reading during generation: the call is
+read only once the model ends its turn after it, and the reply resumes in a
+new one.
 
 What this is and is not (docs/validity.md): the model receives *text about*
 its states, through an instrument, the way a person reads their own EEG. It
