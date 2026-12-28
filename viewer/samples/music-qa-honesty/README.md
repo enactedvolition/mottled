@@ -48,8 +48,7 @@ Screenshots with the reading note open are in
 
 ## Open one
 
-These scenes are not bundled in the wheel (the package data glob is
-`viewer/samples/*.mtj`, top level only). Open them on the hosted viewer:
+Select the Music QA group in the MTJ library, or open a direct scene link:
 
 ```
 https://enactedvolition.github.io/mottled/viewer/?file=samples/music-qa-honesty/item-1.mtj

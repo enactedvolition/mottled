@@ -32,6 +32,7 @@ MODEL_CHOICES = [
 ]
 
 PROJECTION_CHOICES = ["pca", "umap"]
+GAUGE_CHOICES = ["none", "rms", "center", "rms+center"]   # projection.GAUGES
 DENSITY_CHOICES = ["kde", "knn"]
 TRAJECTORY_MODES = ["all_tokens", "token", "mean", "cls"]
 
@@ -43,6 +44,10 @@ class MarbleConfig:
     device: str = "auto"          # "auto" | "cpu" | "cuda" | "mps"
     dtype: str = "float32"
     keep_logits: bool = True      # keep full logit-lens logits (float16)
+    # which readout the logits are: "logit" (the raw lens, biased at early
+    # layers), "tuned" (the published tuned lens for `model`), or a tuned-lens
+    # directory. See tuned_lens.py.
+    lens: str = "logit"
     capture_components: bool = True  # record attn/MLP residual writes; set
     # False for layouts without a single attn/mlp module per block (e.g. OPT)
     capture_attention: bool = True   # record head-averaged attention patterns
@@ -60,13 +65,17 @@ class MarbleConfig:
 
     # projection
     projection: str = "pca"
+    # what the projection is fitted on (projection.gauge): "none" keeps the
+    # raw states, where an attention sink or the growth of norm with depth
+    # can decide the axes; "rms+center" takes both out
+    gauge: str = "none"
     n_components: int = 2
     seed: int = 0
 
     # density / terrain
     density: str = "kde"
     density_bootstrap: int = 24   # bootstrap resamples behind Landscape.density_se
-    # (the terrain confidence overlay); 0 disables uncertainty estimation
+    # (the terrain uncertainty overlay, a lower bound); 0 disables it
     grid_size: int = 64
     grid_padding: float = 0.2
     smooth_sigma: float = 1.5

@@ -43,15 +43,36 @@ def resolve_device(device: str = "auto") -> str:
     return "cpu"
 
 
-def load_model(name: str, device: str = "auto", dtype: str = "float32"):
-    """Load a HF causal LM + tokenizer in eval mode."""
+def load_model(name: str, device: str = "auto", dtype: str = "float32",
+               revision: str | None = None):
+    """Load a HF causal LM + tokenizer in eval mode, with the hub commit the
+    weights came from on `model.config._commit_hash` (unset for a local
+    directory), where every capture's provenance reads it.
+
+    `revision` pins both loads and should be a full commit SHA. The hub
+    resolves a branch or tag to whatever it points at today, and a local
+    directory ignores `revision` altogether, so a commit other than the one
+    asked for is refused rather than recorded: the run would otherwise be a
+    measurement of different weights under the requested name.
+    """
     _require_torch()
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    import provenance
+
     device = resolve_device(device)
-    torch_dtype = getattr(torch, dtype)
-    tokenizer = AutoTokenizer.from_pretrained(name)
-    model = AutoModelForCausalLM.from_pretrained(name, dtype=torch_dtype)
+    # the default ref is left to transformers, as it was before `revision`
+    pin = {} if revision is None else {"revision": revision}
+    tokenizer = AutoTokenizer.from_pretrained(name, **pin)
+    model = AutoModelForCausalLM.from_pretrained(name, dtype=getattr(torch, dtype), **pin)
+    # transformers 5.20 stopped setting _commit_hash; the cache snapshot this
+    # load resolved to is the same fact
+    commit = (getattr(model.config, "_commit_hash", None)
+              or provenance.hub_commit(name, revision))
+    if revision is not None and commit != revision:
+        raise ValueError(f"{name} at revision {revision} resolved to commit {commit}")
+    if commit is not None:
+        model.config._commit_hash = commit
     model.to(device).eval()
     return model, tokenizer
 
@@ -242,6 +263,7 @@ def capture(
     capture_routing: bool = False,
     input_ids=None,
     positions: list[int] | None = None,
+    lens=None,
 ) -> StateTrajectory:
     """Run a forward pass and capture the residual stream at every layer.
 
@@ -269,6 +291,9 @@ def capture(
     trajectory's T axis is then those positions, recorded in
     meta["positions"]; the per-token-pair captures (components, attention,
     routing) are refused with it rather than sliced.
+
+    `lens` (a `tuned_lens.TunedLens`) reads every layer through that tuned
+    lens instead of the raw logit lens; `meta["lens"]` records which ran.
     """
     _require_torch()
     return _run(model, prompt, tokenizer=tokenizer, top_k=top_k, device=device,
@@ -278,7 +303,7 @@ def capture(
                 capture_routing=capture_routing,
                 input_ids=None if input_ids is None
                 else torch.as_tensor(input_ids).reshape(1, -1),
-                positions=positions)
+                positions=positions, lens=lens)
 
 
 def generate_and_capture(
@@ -295,6 +320,7 @@ def generate_and_capture(
     capture_components: bool = False,
     capture_attention: bool = False,
     input_ids=None,
+    lens=None,
 ) -> StateTrajectory:
     """Autoregressively decode, then capture the completed sequence.
 
@@ -375,7 +401,7 @@ def generate_and_capture(
                 keep_logits=keep_logits, extra_meta={"generation": generation},
                 capture_components=capture_components,
                 capture_attention=capture_attention,
-                input_ids=input_ids)
+                input_ids=input_ids, lens=lens)
 
 
 def _run(model, prompt, tokenizer=None, top_k=5, device="auto", dtype="float32",
@@ -386,7 +412,8 @@ def _run(model, prompt, tokenizer=None, top_k=5, device="auto", dtype="float32",
          capture_routing: bool = False,
          input_ids: "torch.Tensor | None" = None,
          logits_dtype: str = "float16",
-         positions: list[int] | None = None) -> StateTrajectory:
+         positions: list[int] | None = None,
+         lens=None) -> StateTrajectory:
     """Forward pass (optionally intervened) -> StateTrajectory. Shared by
     capture(), intervene() and generate_and_capture().
 
@@ -454,7 +481,11 @@ def _run(model, prompt, tokenizer=None, top_k=5, device="auto", dtype="float32",
         tokens = [tokens[p] for p in positions]
         extra_meta = {**(extra_meta or {}), "positions": positions}
 
-    logits_t = logit_lens(hidden, cap.adapter)
+    if lens is None:
+        logits_t = logit_lens(hidden, cap.adapter)
+    else:
+        from tuned_lens import translate
+        logits_t = logit_lens(translate(hidden, lens), cap.adapter)
     vocab = [_clean_token(t) for t in tokenizer.convert_ids_to_tokens(range(logits_t.shape[-1]))]
     logits = logits_t.numpy()
     entropy, topk = _entropy_topk(logits, vocab, top_k)
@@ -471,6 +502,9 @@ def _run(model, prompt, tokenizer=None, top_k=5, device="auto", dtype="float32",
         "revision": getattr(config, "_commit_hash", None),
         "device": str(model_device),
         "dtype": str(next(model.parameters()).dtype).removeprefix("torch."),
+        # which readout the logits, entropy and top-k are: the raw lens is
+        # biased at early layers, and a reader of either needs to know which
+        "lens": {"kind": "logit"} if lens is None else lens.record(),
     }
     if extra_meta:
         meta.update(extra_meta)

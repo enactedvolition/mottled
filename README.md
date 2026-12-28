@@ -8,11 +8,11 @@ and pile up as a prompt moves through its layers.**
 
 Every 2-D picture of a residual stream is a lie of some size. Mottled's pitch
 is that it *measures the size of the lie* and prints it on the picture:
-per-state neighborhood preservation, a bootstrap confidence field on the
-terrain, and an amber ✕ on every state whose local structure did not survive
-the flattening. It is an instrument for *generating* hypotheses about
-representation geometry, not for establishing mechanism. The inferential
-contract is [`docs/validity.md`](docs/validity.md).
+per-state neighborhood preservation, a bootstrap standard-error field on the
+terrain (a lower bound), and an amber ✕ on every state whose local structure
+did not survive the flattening. It is an instrument for *generating*
+hypotheses about representation geometry, not for establishing mechanism. The
+inferential contract is [`docs/validity.md`](docs/validity.md).
 
 ![The web viewer scrubbing three GPT-2 runs from layer 0 to layer 12 across
 one density terrain](docs/images/viewer-scrub.gif)
@@ -96,11 +96,14 @@ mottled intervene "The capital of France is" --layer -2 \
     --direction-token " Paris" --scale 8 --target " Paris" --all-positions
 mottled dose "The capital of France is" --layer -2 --direction-token " Paris" \
     --target " Paris" --grid=-2,-1,0,1,2
+mottled capture "The capital of France is" | mottled basin --gauge rms | jq .verdict
 ```
 
 `intervene` and `dose` score the push against norm-matched random
 controls. With `--all-positions` the effect is measured at every position
-the push touched, not only the last one.
+the push touched, not only the last one. `basin` tests the drawn basin
+against surrogate runs with the same step sizes, and says why when it
+cannot (`docs/validity.md`).
 
 ### In a notebook
 
@@ -168,10 +171,17 @@ This matters more than the feature list, so it comes first.
 - **A basin is states accumulating, not a circuit computing.** It is a
   *state concentration region*: where this run's projected states pile up
   under the chosen projection and density estimator. A pattern that exists
-  only in the projection is a pattern about the projection.
+  only in the projection is a pattern about the projection. On five GPT-2
+  small prompts the explorer's half-peak basin holds 57–87% of the states
+  under the raw, `rms` and `rms+center` gauges: the plateau of a smooth
+  density, not a region, so `mottled basin` declines to test it
+  ([`docs/validity.md`](docs/validity.md)).
 - **The logit lens is a readout diagnostic**: what the output head would say
   if pointed at an intermediate state, not the model's belief at that
-  layer. Nearest tokens are *representation-space* neighbors; whether they
+  layer. The raw lens is also biased, most at early layers; `--lens tuned`
+  reads each layer through the published tuned lens for the model (GPT-2,
+  Pythia-deduped, Llama-2/3, OPT), which corrects much of that and is still
+  a readout. Nearest tokens are *representation-space* neighbors; whether they
   are semantic neighbors is a hypothesis the display does not test.
 - **Fidelity is stated inline.** Every scene reports how much of each
   state's neighborhood survived the projection. The density's bootstrap
@@ -195,7 +205,7 @@ patching at scale) use a dedicated tool:
 [TransformerLens](https://github.com/TransformerLensOrg/TransformerLens),
 [circuit-tracer](https://pypi.org/project/circuit-tracer/), ACDC, EAP.
 Mottled is the map you read *before* and *alongside* those, and it
-interoperates both ways: a `HookedTransformer`, an `ActivationCache` you
+interoperates both ways: a TransformerLens model, an `ActivationCache` you
 already ran, or states from NNsight or your own hooks all become a
 `StateTrajectory`, and a SAELens dictionary loads directly.
 
@@ -203,10 +213,18 @@ already ran, or states from NNsight or your own hooks all become a
 
 Public GPT-2 SAEs are trained on **TransformerLens-processed** residuals. TL
 folds LayerNorm and centres weights, which changes residual *values* while
-preserving the model's function. So the same trained SAE reads **~24%**
-reconstruction error on a TransformerLens capture and **~342%** on raw
-HuggingFace hidden states: same model, same SAE, same prompt
-([`docs/field-notes.md`](docs/field-notes.md), trap 1).
+preserving the model's function. So the same trained SAE (jbloom's layer-8
+`resid_pre`), on the same five prompts, reconstructs layer 8 with **20–35%**
+error from a processed TL capture and **43–349%** (median 110%) from raw
+HuggingFace hidden states, firing on 0.25% of features against 12.9%.
+Turning TL's processing off reproduces the raw numbers exactly, so the
+processing is the cause, not the library.
+
+**TransformerLens 4 changes the default.** Its `TransformerBridge` does not
+process weights unless asked, so on 4.x these SAEs mis-fit a default capture
+just as they mis-fit raw HF. Call `bridge.process_weights()` or
+`bridge.enable_compatibility_mode()` first: both give the 20–35% back
+([`docs/field-notes.md`](docs/field-notes.md), trap 1, has the table).
 
 Provenance is not calibration. `sae.fit_report` measures reconstruction error
 and firing density per layer, and the explorer labels a bad fit as
@@ -298,6 +316,11 @@ streamed, for models too big  ─┘
   another machine) and `models.hooked.from_cache` takes a TransformerLens
   cache. The readout is the same code path as a native capture, so the
   numbers match it rather than resemble it.
+- **A GGUF model on your own machine.** `models/llamacpp.py` reads the residual
+  stream of a model running in PrismML's llama.cpp build, during the decode that
+  writes the text. `experiments/self_reading.py` hands that model Mottled as a
+  tool: it ends its turn with a call, gets readings of the last tokens it wrote
+  (up to 64), and carries on in a new turn with them in context.
 - **Closed models**, honestly bounded. `models/logprobs.py` turns a hosted
   API's top-k logprobs into a *degraded* trajectory: there is no residual
   stream, so depth is unavailable and the animated axis becomes decode time.
@@ -402,8 +425,8 @@ This runs one prompt through Mottled and through implementations a reviewer
 already trusts, and reports the largest disagreement as a number: the
 per-block states against HuggingFace's own `output_hidden_states`, the
 deepest logit lens against the model's actual logits, NNsight, and
-TransformerLens (only against `from_pretrained_no_processing`, since TL's
-default processing moves the residual stream on purpose). It exits non-zero
+TransformerLens (only against an unprocessed `TransformerBridge`, since
+TL's weight processing moves the residual stream on purpose). It exits non-zero
 when anything exceeds tolerance, and a skipped row is never counted as a
 passed one.
 
@@ -435,6 +458,7 @@ and rendered by Mottled. Given the second one, GPT-2's top continuation is
 | | |
 |---|---|
 | `capture.py` | hooks on every block + the logit lens → `StateTrajectory` |
+| `tuned_lens.py` | the tuned lens: per-layer translators that correct the raw lens's bias |
 | `pipeline.py` · `render.py` · `ui.py` | the pipeline (pure), its Plotly figures, the Streamlit shell and flat API |
 | `projection.py` · `density.py` · `terrain.py` | projection with per-state fidelity, density with its standard error, the terrain mesh |
 | `compare.py` · `crossmodel.py` | comparison within a model, and across models in readout space |
@@ -442,7 +466,7 @@ and rendered by Mottled. Given the second one, GPT-2's top continuation is
 | `sae.py` · `attractor.py` | SAE features and their fit; basin analysis as measured prose |
 | `stream.py` · `remote.py` | capture for models too big to hold |
 | `statefile.py` · `provenance.py` | the `.mtj` format and the analysis record it carries |
-| `models/` | producers: model families, TransformerLens, external states, API logprobs |
+| `models/` | producers: model families, TransformerLens, external states, llama.cpp, API logprobs |
 | `viewer/` | the WebGL viewer and the in-browser capture stack, each JS file pinned to a Python reference by a conformance test |
 | `mtjschema.py` · `cli.py` | the `.mtj` JSON Schemas and validator; the command-line stages |
 | `design_tokens.py` · `codegen.py` | every colour and font; `python -m codegen` generates the viewer's `tokens.js` and `:root` CSS, the Streamlit theme and `docs/schema/` from Python, and a test fails on drift |

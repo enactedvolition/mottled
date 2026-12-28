@@ -1,0 +1,54 @@
+name: Viewer security regressions
+
+# CI already covers pull requests and main pushes. Recheck the viewer weekly
+# against locked direct Python dependencies without downloading any model.
+on:
+  schedule:
+    - cron: "23 8 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: viewer-security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  viewer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the GGUF test dependencies
+        run: |
+          python --version
+          node --version
+          python -m pip install --only-binary=:all: -c requirements.lock gguf numpy pytest
+
+      - name: Run viewer tests including newly added test files
+        run: node --test --test-reporter=junit viewer/tests/*.test.js | tee viewer.xml
+
+      - name: Check GGUF conformance against the reference reader
+        run: python -m pytest -q -rA tests/test_gguf_conformance.py --junitxml=gguf.xml
+
+      - name: Require both suites to run without skips
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          for path in ("viewer.xml", "gguf.xml"):
+              cases = ET.parse(path).findall(".//testcase")
+              skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+              print(f"{path}  {len(cases)} tests, {len(skipped)} skipped")
+              if not cases or skipped:
+                  raise SystemExit(f"Missing coverage in {path} {skipped}")
+          PY

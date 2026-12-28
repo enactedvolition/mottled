@@ -26,6 +26,7 @@ import statefile as statefile_mod
 from config import (
     DEFAULT_PROMPT,
     DENSITY_CHOICES,
+    GAUGE_CHOICES,
     MODEL_CHOICES,
     PROJECTION_CHOICES,
     TRAJECTORY_MODES,
@@ -33,6 +34,7 @@ from config import (
 )
 from neighbors import TokenNeighbors
 from trajectory import StateTrajectory
+from tuned_lens import EARLY_LAYER_CAVEAT, readout_name
 
 # The flat public API: these lived in this module before it was split, and
 # every caller (README, tests, cli.py, serve.py, notebooks) still imports them
@@ -44,6 +46,7 @@ from pipeline import (  # noqa: F401
     attach_features,
     attach_inspector,
     attach_manifest,
+    basin_null,
     chat_input,
     chat_reply,
     degraded_note,
@@ -274,8 +277,19 @@ def main() -> None:
                      "each spends outside it kept visible. Overrides the overlay "
                      "prompts above.")
         proj_name = st.selectbox("Projection", PROJECTION_CHOICES, key="projection")
+        gauge = st.selectbox("Gauge", GAUGE_CHOICES, key="gauge",
+                             help="What the projection is fitted on. none: the raw "
+                                  "states, where an attention sink or the growth of "
+                                  "the norm with depth can decide both axes. rms: "
+                                  "each state at unit RMS. center: each layer's mean "
+                                  "removed. rms+center: both.")
         dens_name = st.selectbox("Density estimator", DENSITY_CHOICES, key="density")
         top_k = st.slider("Top-k", 1, 10, 5, key="top_k")
+        lens = st.selectbox("Readout lens", ["logit", "tuned"], key="lens",
+                            help="logit: the raw logit lens, biased at early layers. "
+                                 "tuned: the published tuned lens for this model "
+                                 "(GPT-2, Pythia-deduped, Llama-2/3, OPT; none yet "
+                                 "for Qwen), which corrects most of that bias.")
         if chat_on:
             gen_tokens = st.slider("Reply tokens", 1, 32, 32, key="reply_tokens",
                                    help="The most tokens a reply may run to; it "
@@ -319,9 +333,11 @@ def main() -> None:
         st.caption("Play, pause and scrub inside the figure animate the marble; "
                    "the layer slider below drives the inspector.")
 
-    asked = MarbleConfig(model=model_name, projection=proj_name, density=dens_name,
+    asked = MarbleConfig(model=model_name, projection=proj_name, gauge=gauge,
+                         density=dens_name,
                          top_k=top_k, trajectory_mode=mode, invert_terrain=invert,
-                         generate_tokens=gen_tokens, generate_temperature=gen_temp)
+                         generate_tokens=gen_tokens, generate_temperature=gen_temp,
+                         lens=lens)
     if chat_on:
         col_chat, col_viz = st.columns([2, 3])
         with col_chat:
@@ -555,11 +571,25 @@ def main() -> None:
         if quality is not None:
             ev = (f"keeps **{quality.explained_variance:.0%}** of the variance · "
                   if quality.explained_variance is not None else "")
-            fidelity = projection_mod.fidelity_summary(quality.preservation)
+            basis = projection_mod.fidelity_basis(quality)
+            fidelity = projection_mod.fidelity_summary(basis.values, chance=basis.chance)
+            if basis.metric == "within-layer":
+                measure = (f"mean within-layer neighborhood preservation "
+                           f"**{fidelity['mean']:.2f}** (k={basis.k}, worse of "
+                           f"euclidean and cosine; a random placement keeps "
+                           f"{basis.chance:.2f}). ")
+                low = (f"no better than a random placement (below chance "
+                       f"{fidelity['low_fidelity']:.2f})")
+            else:
+                measure = (f"mean neighborhood preservation, pooled across layers, "
+                           f"**{fidelity['mean']:.2f}** (k={basis.k}) — too few "
+                           f"tokens for a within-layer score. The pooled one mixes "
+                           f"in neighbors from other layers, and on GPT-2 it "
+                           f"cannot tell PCA from a random projection. ")
+                low = f"low-fidelity (below {fidelity['low_fidelity']:.2f})"
             st.markdown(
-                f"**Projection fidelity** — {ev}mean neighborhood preservation "
-                f"**{fidelity['mean']:.2f}** (k={quality.k}). "
-                f"**{fidelity['low_fraction']:.0%}** of states are low-fidelity — "
+                f"**Projection fidelity** — {ev}{measure}"
+                f"**{fidelity['low_fraction']:.0%}** of states are {low} — "
                 f"flagged ✕ on the scene and drawn where the projection *could* "
                 f"put them, not where they truly are.")
         gen0 = traj.meta.get("generation")
@@ -604,7 +634,9 @@ def main() -> None:
                 "of what happened, not identified causes.\n"
                 "- Logit-lens readouts are **probe diagnostics** — what the "
                 "output head would say if pointed at an intermediate state — "
-                "and nearest-token lists are **representation-space** "
+                "and the raw lens is **biased, most at early layers**; the "
+                "*tuned* readout lens corrects much of that and is still a "
+                "readout. Nearest-token lists are **representation-space** "
                 "neighbors, not verified semantic ones.\n"
                 "- An SAE overlay is only as interpretable as the SAE you load; the "
                 "bundled `demo_sae` is a random dictionary (decorative). Load real "
@@ -619,6 +651,12 @@ def main() -> None:
             if projector is None or not hasattr(projector, "inverse_transform"):
                 st.caption("The feature field needs an invertible projection — "
                            "re-run with projection = pca.")
+            elif cfg.gauge != "none":
+                # the plane inverts into the gauged space, which is not the
+                # residual stream a dictionary was trained on
+                st.caption("The feature field inverts the plane into the gauged "
+                           "states, not the residual stream the SAE reads — "
+                           "re-run with gauge = none.")
             else:
                 if cfg.projection != "pca":
                     st.caption("Projection is umap: its inverse is approximate, so "
@@ -674,7 +712,10 @@ def main() -> None:
         a.metric("Entropy", f"{state.entropy:.2f} nats")
         b.metric("Vector norm", f"{state.norm:.1f}")
 
-        st.markdown("**Top predictions**")
+        lens_name = readout_name(traj.meta)
+        st.markdown(f"**Top predictions** *({lens_name})*")
+        if lens_name == "logit lens":
+            st.caption(EARLY_LAYER_CAVEAT[0].upper() + EARLY_LAYER_CAVEAT[1:] + ".")
         for tok, p in state.topk[: cfg.top_k]:
             st.progress(min(max(p, 0.0), 1.0), text=f"{tok!r} — {p:.1%}")
 
@@ -717,11 +758,25 @@ def main() -> None:
             if report.entropy is not None:
                 st.markdown("**Predictive entropy per layer** *(nats)*")
                 st.line_chart({"entropy": report.entropy})
+            # on demand: every surrogate is projected afresh, seconds for PCA
+            # and minutes for UMAP, too slow to rerun on every widget change
+            if st.button(f"Test against {attractor_mod.NULL_DRAWS} surrogate runs",
+                         key="basin_null",
+                         help="Is this basin more than slowing steps and shared "
+                              "drift? Tests this run on its own projection, not "
+                              "a scene's joint one."):
+                with st.spinner("Projecting surrogate runs…"):
+                    st.markdown(attractor_mod.explain_null(basin_null(cfg, traj)))
 
         with st.expander("Research metrics", expanded=False):
             summary = metrics_mod.summarize(traj, result["coords"], token=token)
             for name, value in summary.items():
-                st.write(f"{name.replace('_', ' ')}: **{value:.3f}**")
+                space = metrics_mod.SPACE.get(name, "unlabelled")
+                st.write(f"{name.replace('_', ' ')} *({space})*: **{value:.3f}**")
+            st.caption("*projection* metrics measure the picture: another projection "
+                       "draws another path. *hidden space* metrics are measured on the "
+                       "full-dimensional states, *readout* metrics on the lens's "
+                       "output distributions.")
 
         gen_rec = traj.meta.get("generation")
         if isinstance(gen_rec, dict) and gen_rec.get("steps"):
@@ -741,15 +796,27 @@ def main() -> None:
             if q is not None:
                 if q.explained_variance is not None:
                     st.write(f"projection keeps **{q.explained_variance:.0%}** "
-                             "of hidden-space variance")
-                st.write(f"neighborhood preservation (k={q.k}): "
+                             "of hidden-space variance"
+                             + ("" if cfg.gauge == "none" else
+                                f" (after the {cfg.gauge} gauge)"))
+                basis = projection_mod.fidelity_basis(q)
+                if basis.metric == "within-layer":
+                    st.write(f"within-layer neighborhood preservation (k={basis.k}, "
+                             f"worse of euclidean and cosine; chance "
+                             f"{basis.chance:.2f}): mean **{basis.values.mean():.2f}** · "
+                             f"this state **{basis.values[layer, token]:.2f}** — "
+                             "the ✕ flag marks states below chance, no better "
+                             "than a random placement")
+                st.write(f"pooled across layers (k={q.k}): "
                          f"mean **{q.preservation.mean():.2f}** · "
-                         f"this state **{q.preservation[layer, token]:.2f}**")
+                         f"this state **{q.preservation[layer, token]:.2f}** — "
+                         "mixes in neighbors from other layers")
                 if q.residual is not None:
                     st.write(f"this state lies **{q.residual[layer, token]:.0%}** "
                              "off the projection plane")
-                st.markdown("**Neighborhood preservation per layer** *(this token)*")
-                st.line_chart({"preservation": q.preservation[:, token]})
+                st.markdown(f"**{basis.metric.capitalize()} neighborhood preservation, "
+                            "by layer** *(this token)*")
+                st.line_chart({"preservation": basis.values[:, token]})
             se = result["landscape"].density_se
             if se is not None:
                 st.write(f"density bootstrap SE: mean **{se.mean():.3f}** · "

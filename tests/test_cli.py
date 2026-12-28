@@ -135,9 +135,33 @@ def test_project_takes_policy_from_flags_config_and_set(tmp_path, model_dir):
                      "--set", "smooth_sigma=0.5", "-o", str(out)]) == 0
     rec = statefile.load_scene(out)["analysis"]["config"]
     assert (rec["grid_size"], rec["density_bootstrap"], rec["smooth_sigma"]) == (24, 0, 0.5)
+    assert rec["gauge"] == "none"
+    gauged = tmp_path / "g.mtj"
+    assert cli.main(["project", str(traj), "--gauge", "rms+center", "-o", str(gauged)]) == 0
+    assert statefile.load_scene(gauged)["analysis"]["config"]["gauge"] == "rms+center"
     # capture-stage settings come from the trajectory, not from defaults
     assert rec["model"] == model_dir
     assert statefile.load_scene(out)["terrain"]["z"].shape == (24, 24)
+
+
+def test_basin_prints_the_null_under_the_capture_settings(tmp_path, capsys, model_dir):
+    traj = tmp_path / "t.mtj"
+    cli.main(["capture", *PROMPTS, "--model", model_dir, "-o", str(traj)])
+    capsys.readouterr()
+    assert cli.main(["basin", str(traj), "--draws", "5", "--gauge", "rms"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [r["prompt"] for r in out] == PROMPTS
+    for r in out:
+        assert r["draws"] == 5 and r["gauge"] == "rms" and r["alpha"] == 0.05
+        assert r["verdict"] in ("survives", "within-null", "one-token",
+                                "depth-band", "no-members")
+        if r["observed"]["status"] == "tested":
+            assert len(r["surrogate_ratios"]) == 5
+        else:   # an untestable basin says why instead of a verdict
+            assert r["verdict"] == r["observed"]["status"]
+            assert r["surrogate_ratios"] is None and r["p_surrogate"] is None
+        assert r["explanation"].startswith("**Is it more than slowing down?**")
+    assert cli.main(["basin", str(traj), "--draws", "0"]) == 1
 
 
 # ----------------------------------------------------- inspect / validate
@@ -158,6 +182,35 @@ def test_inspect_json_and_ndjson(tmp_path, capsys, model_dir):
 
     assert cli.main(["inspect", str(scene)]) == 0
     assert "2 run(s)" in capsys.readouterr().out
+
+
+def test_inspect_reports_what_the_low_fidelity_flag_reads(tmp_path, capsys, model_dir):
+    """The within-layer score, with its k and chance level, wherever the scene
+    carries it (#62 left inspect printing the pooled one); the pooled score,
+    labelled pooled, where a run is too short to have one."""
+    long_prompt = "the capital of france is a city on the river seine"
+    scene = tmp_path / "s.mtj"
+    cli.main(["export", long_prompt, PROMPTS[0], "--model", model_dir, "-o", str(scene)])
+    capsys.readouterr()
+    assert cli.main(["inspect", str(scene), "--json"]) == 0
+    long_run, short_run = json.loads(capsys.readouterr().out)[0]["runs"]
+    lf = statefile.load_scene(scene)["runs"][0]["layer_fidelity"]
+    f = long_run["fidelity"]
+    assert f["metric"] == "within-layer" and f["k"] == lf["k"]
+    assert f["chance"] == pytest.approx(lf["chance"])
+    assert f["mean"] == pytest.approx(float(np.mean(lf["preservation"])), abs=1e-6)
+    assert f["low_fidelity"] == pytest.approx(lf["chance"])     # the cut is chance
+    assert short_run["fidelity"]["metric"] == "pooled"
+    assert short_run["fidelity"]["low_fidelity"] == 0.5
+
+    assert cli.main(["inspect", str(scene), "--ndjson"]) == 0
+    recs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert "layer_fidelity" in recs[0] and "layer_fidelity" not in recs[-1]
+
+    assert cli.main(["inspect", str(scene)]) == 0
+    text = capsys.readouterr().out
+    assert f"within-layer preservation {f['mean']:.3f} (k={f['k']}, chance" in text
+    assert "pooled preservation" in text
 
 
 def test_inspect_ndjson_of_a_trajectory_stream(tmp_path, capsys, model_dir):

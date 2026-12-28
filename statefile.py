@@ -28,6 +28,7 @@ from typing import Any, BinaryIO, Iterator
 
 import numpy as np
 
+from projection import fidelity_basis
 from trajectory import StateTrajectory
 
 MAGIC = b"MTRJ"
@@ -333,6 +334,16 @@ def save_scene(result: dict, path_or_fh) -> None:
         if i < len(qualities) and qualities[i] is not None:
             run["quality"] = w.add(f"run{i}.quality",
                                    qualities[i].preservation.astype(np.float32))
+            basis = fidelity_basis(qualities[i])
+            if basis.metric == "within-layer":
+                # what the low-fidelity flag reads, with the chance level its
+                # cut is measured from. `quality` keeps meaning the pooled
+                # score; this is additive, and a run too short for a
+                # within-layer score omits it (readers fall back to `quality`)
+                run["layer_fidelity"] = {
+                    "preservation": w.add(f"run{i}.layer_fidelity",
+                                          basis.values.astype(np.float32)),
+                    "k": basis.k, "chance": basis.chance}
         if traj.attention is not None:
             run["attention"] = w.add(f"run{i}.attention", traj.attention.astype(np.float32))
         if traj.topk is not None:
@@ -395,7 +406,11 @@ def save_scene(result: dict, path_or_fh) -> None:
              "dtw_normalized": float(c.dtw.normalized),
              "shared_tokens": int(c.shared_tokens),
              "onset_layer": int(c.onset_layer),
-             "readout_changed": None if c.readout_changed is None else int(c.readout_changed)}
+             "readout_changed": None if c.readout_changed is None else int(c.readout_changed),
+             # per-layer hidden-space divergence at the compared token: the
+             # curves a viewer can draw with no projection in the way
+             "relative": w.add(f"comparison{i}.relative", c.relative.astype(np.float32)),
+             "cosine": w.add(f"comparison{i}.cosine", c.cosine.astype(np.float32))}
             for i, c in enumerate(result["comparisons"], start=1)
         ]
     _write(path_or_fh, manifest, w)
@@ -412,6 +427,8 @@ def _blast_manifest(record: dict, w: _Writer) -> dict:
             "projected": list(b.projected),
             "arrays": {k: w.add(f"blast.{i}.{k}", v) for k, v in b.arrays.items()},
             "params": _jsonable(b.params),
+            # additive: older scenes have neither, and readers keep the plain cut
+            **({"k": int(b.k), "chance": float(b.chance)} if b.k is not None else {}),
         })
     return {"schema": "mottled-blast/1", "layouts": layouts,
             "skipped": list(record.get("skipped", [])),
@@ -433,6 +450,9 @@ def load_scene(path_or_fh) -> dict:
         for run in manifest["runs"]
     ]
     for run in scene["runs"]:
+        lf = run.get("layer_fidelity")
+        if isinstance(lf, dict) and lf.get("preservation") in arrays:
+            run["layer_fidelity"] = {**lf, "preservation": arrays[lf["preservation"]]}
         if isinstance(run.get("inspector"), dict):
             run["inspector"] = {
                 **run["inspector"],
@@ -447,6 +467,10 @@ def load_scene(path_or_fh) -> dict:
                    for k in ("recon_error", "top_id", "top_act")
                    if run["features"].get(k) in arrays},
             }
+    if manifest.get("comparisons"):
+        scene["comparisons"] = [
+            {**c, **{k: arrays[c[k]] for k in ("relative", "cosine") if c.get(k) in arrays}}
+            for c in manifest["comparisons"]]
     if isinstance(scene.get("blast"), dict):
         b = scene["blast"]
         scene["blast"] = {

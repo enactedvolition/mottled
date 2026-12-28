@@ -161,3 +161,151 @@ def test_projection_quality_carries_per_layer_fields(hidden):
     assert q.per_layer.shape == (L, T) and q.per_layer_cosine.shape == (L, T)
     assert q.k_layer == min(5, T - 1)
     assert 0 < q.chance_layer <= 1
+
+
+# ---- the low-fidelity flag (fidelity_basis + low_fidelity_cut) ----------
+
+def test_the_cut_is_chance_within_a_layer_and_the_plain_one_without():
+    from projection import LOW_FIDELITY, low_fidelity_cut
+    assert low_fidelity_cut(0.0) == LOW_FIDELITY == 0.5     # pooled: as before
+    assert low_fidelity_cut(5 / 11) == 5 / 11               # no better than random
+
+
+def test_flag_reads_within_layer_and_falls_back_only_where_it_cannot_discriminate():
+    from projection import ProjectionQuality, fidelity_basis
+    rng = np.random.default_rng(0)
+    long = rng.normal(size=(5, 12, 16))
+    coords, proj = project(long)
+    q = projection_quality(long, coords, proj)
+    b = fidelity_basis(q)
+    assert b.metric == "within-layer" and b.k == 5 and b.chance == pytest.approx(5 / 11)
+    np.testing.assert_array_equal(b.values, np.minimum(q.per_layer, q.per_layer_cosine))
+
+    # Six tokens: k clips to T - 1, every other state is a neighbor, and the
+    # within-layer score is 1.0 whatever the projection did. It cannot be
+    # what the flag reads.
+    short = long[:, :6]
+    scrambled = rng.normal(size=(5, 6, 2))
+    q = projection_quality(short, scrambled)
+    assert (q.per_layer == 1).all() and q.chance_layer == 1
+    b = fidelity_basis(q)
+    assert b.metric == "pooled" and b.chance == 0.0
+    np.testing.assert_array_equal(b.values, q.preservation)
+
+    # a quality without within-layer fields (an older caller) reads pooled
+    bare = ProjectionQuality(preservation=np.ones((5, 6)), residual=None,
+                             explained_variance=None, k=10)
+    assert fidelity_basis(bare).metric == "pooled"
+
+
+def _flag_rate(hidden, coords, projector=None, chance_relative=True):
+    from projection import fidelity_basis, fidelity_summary
+    b = fidelity_basis(projection_quality(hidden, coords, projector))
+    return fidelity_summary(b.values, chance=b.chance if chance_relative else 0.0)["low_fraction"]
+
+
+def _three_ways(prompt):
+    """Flag rates for the tiny model's states under PCA, random Gaussian maps
+    to 2-D, and PCA's own points shuffled among the tokens of each layer
+    (layer separation intact, within-layer structure gone), over three sets
+    of weights."""
+    tiny = pytest.importorskip("tiny")
+    rates = {"pca": [], "random": [], "shuffled": [], "shuffled_plain": []}
+    for seed in (0, 1, 2):
+        H = np.asarray(tiny.capture(prompt, seed=seed).hidden, np.float64)
+        L, T, D = H.shape
+        Y, proj = project(H)
+        rates["pca"].append(_flag_rate(H, Y, proj))
+        for s in range(5):
+            R = np.random.default_rng(s).normal(size=(D, 2))
+            rates["random"].append(_flag_rate(H, (H.reshape(-1, D) @ R).reshape(L, T, 2)))
+        rng = np.random.default_rng(seed)
+        Z = np.stack([Y[l][rng.permutation(T)] for l in range(L)])
+        rates["shuffled"].append(_flag_rate(H, Z))
+        rates["shuffled_plain"].append(_flag_rate(H, Z, chance_relative=False))
+    return {k: np.asarray(v) for k, v in rates.items()}
+
+
+def test_flag_marks_a_random_projection_far_more_than_pca():
+    """The trust signal has to tell a projection that kept structure from one
+    that did not, without firing on most of the one that did. On a real
+    forward pass (the tiny model, 13 tokens, so k = 5 and the cut is chance,
+    5/12 = 0.42), measured: mean within-layer preservation PCA 0.64, random
+    0.48, shuffled 0.37; flagged PCA 22% (18-27%), random 53%, shuffled 79%
+    (70-84%). A cut halfway from chance to 1 flagged PCA 57%."""
+    r = _three_ways("the capital of france is paris and the capital of germany is berlin")
+    assert r["random"].mean() > r["pca"].mean() + 0.2
+    assert r["shuffled"].mean() > r["pca"].mean() + 0.4
+    assert r["shuffled"].min() > 0.6
+    assert r["pca"].max() < 0.35                 # PCA is not flagged wholesale
+
+
+def test_a_plain_cut_cannot_flag_a_short_prompt_and_the_chance_relative_one_can():
+    """Seven tokens: a random placement keeps 5/6 of its within-layer
+    neighbors on average, so a plain 0.5 cut flagged nothing at all, not even
+    PCA's points shuffled within every layer. Measured with the cut at
+    chance: PCA 47%, random 77%, shuffled 89% (78-97%)."""
+    r = _three_ways("the capital of france is paris and")
+    assert r["shuffled_plain"].max() == 0.0
+    assert r["shuffled"].min() > 0.7
+    assert r["random"].mean() > r["pca"].mean() + 0.2
+
+
+# ---- gauge: what the projection is fitted on ----------------------------
+
+def _with_sink(seed=3, L=5, T=8, D=24):
+    """States one of which (position 0, every layer) is 200x the others'
+    size, as an attention sink is in a real residual stream."""
+    H = np.random.default_rng(seed).normal(size=(L, T, D)).astype(np.float32)
+    H[:, 0] *= 200.0
+    return H
+
+
+def test_gauge_none_hands_back_the_states_unchanged():
+    from projection import gauge
+    H = _with_sink()
+    (G,) = gauge([H], "none")
+    assert G is H or np.array_equal(G, H)
+    assert np.array_equal(project(G)[0], project(H)[0])
+
+
+def test_rms_gauge_puts_every_state_at_unit_rms_without_turning_it():
+    from projection import gauge
+    H = _with_sink()
+    (G,) = gauge([H], "rms")
+    assert G.dtype == H.dtype
+    np.testing.assert_allclose(np.sqrt((G.astype(np.float64) ** 2).mean(-1)), 1.0, rtol=1e-6)
+    cos = (G * H).sum(-1) / np.linalg.norm(G, axis=-1) / np.linalg.norm(H, axis=-1)
+    np.testing.assert_allclose(cos, 1.0, rtol=1e-6)
+    # a zero state has no direction to keep; it stays zero rather than NaN
+    H[2, 3] = 0.0
+    assert np.isfinite(gauge([H], "rms")[0]).all()
+
+
+def test_center_gauge_removes_each_layers_mean_over_every_run():
+    from projection import gauge
+    a, b = _with_sink(1, T=8), _with_sink(2, T=5)
+    ga, gb = gauge([a, b], "center")
+    union = np.concatenate([ga, gb], axis=1).astype(np.float64)
+    np.testing.assert_allclose(union.mean(axis=1), 0.0, atol=1e-3)
+    # the shift is one vector per layer, shared by the runs
+    np.testing.assert_allclose(a - ga, (b - gb)[:, :1].repeat(8, axis=1), atol=1e-3)
+    with pytest.raises(ValueError, match="same depth"):
+        gauge([a, _with_sink(2, L=4)], "center")
+
+
+def test_rms_center_is_rms_then_center():
+    from projection import gauge
+    a, b = _with_sink(1), _with_sink(2, T=3)
+    both = gauge([a, b], "rms+center")
+    staged = gauge(gauge([a, b], "rms"), "center")
+    for x, y in zip(both, staged):
+        np.testing.assert_allclose(x, y, atol=1e-6)
+
+
+def test_unknown_gauge_is_refused_and_config_lists_the_known_ones():
+    from config import GAUGE_CHOICES
+    from projection import GAUGES, gauge
+    assert GAUGE_CHOICES == list(GAUGES)
+    with pytest.raises(ValueError, match="unknown gauge"):
+        gauge([_with_sink()], "zscore")

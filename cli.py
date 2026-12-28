@@ -36,9 +36,9 @@ NO_COLOR (plain stderr), HF_TOKEN (gated models).
 # MarbleConfig fields that belong to the capture stage. `mottled capture`
 # records them in each trajectory's analysis record and `mottled project`
 # takes them from there, so a scene's record states what actually ran.
-CAPTURE_FIELDS = ("model", "device", "dtype", "keep_logits", "capture_components",
-                  "capture_attention", "generate_tokens", "generate_temperature",
-                  "top_k", "seed")
+CAPTURE_FIELDS = ("model", "device", "dtype", "keep_logits", "lens",
+                  "capture_components", "capture_attention", "generate_tokens",
+                  "generate_temperature", "top_k", "seed")
 
 
 # ------------------------------------------------------------- plumbing
@@ -106,6 +106,14 @@ def _silence_transformers(ctx: Ctx) -> None:
         hf_logging.set_verbosity_error()
         hf_logging.disable_progress_bar()
     except Exception:  # transformers missing or reorganised: nothing to quiet
+        pass
+    try:
+        # a tuned lens is fetched with huggingface_hub directly, outside the
+        # transformers logger, and its unauthenticated-request advisory is noise
+        from huggingface_hub.utils import logging as hub_logging
+
+        hub_logging.set_verbosity_error()
+    except Exception:
         pass
 
 
@@ -280,7 +288,7 @@ def cmd_capture(args, ctx: Ctx) -> int:
     cfg = MarbleConfig(model=args.model, device=args.device, dtype=args.dtype,
                        generate_tokens=args.generate,
                        generate_temperature=args.temperature, seed=args.seed,
-                       keep_logits=not args.no_logits, use_cache=False)
+                       keep_logits=not args.no_logits, lens=args.lens, use_cache=False)
     model, tokenizer = load_model(cfg.model, device=cfg.device, dtype=cfg.dtype)
     for prompt in prompts:
         traj = pipeline._capture_with(cfg, prompt, model=model, tokenizer=tokenizer)
@@ -328,18 +336,12 @@ def struct_error():
     return struct.error
 
 
-def cmd_project(args, ctx: Ctx) -> int:
-    inputs = _read_inputs(args.inputs, "a trajectory .mtj")
-    sink = Sink(args.output, args.force)
-
-    import pipeline
-    import statefile
+def _terrain_config(args, manifests, ctx: Ctx):
+    """The MarbleConfig a terrain stage runs under: what the capture stage
+    recorded, so the record is truthful, then --config, the terrain flags
+    and --set, in that order."""
     from config import MarbleConfig
 
-    trajs, inspectors, manifests = _load_trajectories(inputs)
-    if not trajs:
-        raise CLIError("no trajectories in the input")
-    # start from what the capture stage recorded, so the record is truthful
     captured = ((manifests[0].get("analysis") or {}).get("config") or {})
     cfg = MarbleConfig(**{k: captured[k] for k in CAPTURE_FIELDS if k in captured})
     models = {(m.get("meta") or {}).get("model") for m in manifests}
@@ -348,14 +350,27 @@ def cmd_project(args, ctx: Ctx) -> int:
                  "record lists the first one's capture settings")
     if args.config:
         cfg = _config_file(cfg, args.config)
-    for flag, key in (("projection", "projection"), ("density", "density"),
-                      ("seed", "seed"), ("grid_size", "grid_size"),
+    for flag, key in (("projection", "projection"), ("gauge", "gauge"),
+                      ("density", "density"), ("seed", "seed"), ("grid_size", "grid_size"),
                       ("bootstrap", "density_bootstrap")):
-        if getattr(args, flag) is not None:
+        if getattr(args, flag, None) is not None:
             cfg = replace(cfg, **{key: getattr(args, flag)})
     for assignment in args.set or []:
         cfg = _set_field(cfg, assignment)
-    cfg = replace(cfg, use_cache=False)
+    return replace(cfg, use_cache=False)
+
+
+def cmd_project(args, ctx: Ctx) -> int:
+    inputs = _read_inputs(args.inputs, "a trajectory .mtj")
+    sink = Sink(args.output, args.force)
+
+    import pipeline
+    import statefile
+
+    trajs, inspectors, manifests = _load_trajectories(inputs)
+    if not trajs:
+        raise CLIError("no trajectories in the input")
+    cfg = _terrain_config(args, manifests, ctx)
 
     result = pipeline.project_trajectories(cfg, trajs, inspectors)
     buf = io.BytesIO()
@@ -383,7 +398,7 @@ def cmd_export(args, ctx: Ctx) -> int:
     for name in names:
         _check_model(name)
     _silence_transformers(ctx)
-    cfg = MarbleConfig(model=args.model, use_cache=False,
+    cfg = MarbleConfig(model=args.model, use_cache=False, lens=args.lens,
                        generate_tokens=args.generate,
                        generate_temperature=args.temperature)
 
@@ -460,6 +475,25 @@ def cmd_export_blast(args, ctx: Ctx) -> int:
     return 0
 
 
+def _inspect_fidelity(run: dict, arrays: dict) -> dict | None:
+    """What the low-fidelity flag reads, as the explorer and viewer read it
+    (`projection.fidelity_basis`): the run's within-layer preservation with
+    its k and chance level when the scene carries it, else the pooled
+    `quality`, labelled pooled. `quality_mean` stays the pooled score."""
+    from projection import fidelity_summary
+
+    lf = run.get("layer_fidelity") or {}
+    within = arrays.get(lf.get("preservation"))
+    if within is not None:
+        chance = float(lf.get("chance") or 0.0)
+        return {"metric": "within-layer", "k": lf.get("k"),
+                **fidelity_summary(within, chance=chance)}
+    pooled = arrays.get(run.get("quality"))
+    if pooled is None:
+        return None
+    return {"metric": "pooled", "k": None, **fidelity_summary(pooled)}
+
+
 def _inspect_summary(name: str, index: int, manifest: dict, arrays: dict) -> dict:
     import numpy as np
 
@@ -488,6 +522,7 @@ def _inspect_summary(name: str, index: int, manifest: dict, arrays: dict) -> dic
                 "tokens": len(run.get("tokens", [])),
                 "trajectories": int(pts.shape[0]) if pts is not None else None,
                 "quality_mean": mean(q) if q is not None else None,
+                "fidelity": _inspect_fidelity(run, arrays),
                 "entropy_final_mean": mean(ent[-1]) if ent is not None else None,
                 "layers_present": sorted(k for k in ("entropy", "quality", "attention",
                                                      "topk", "inspector", "features",
@@ -544,6 +579,7 @@ def _inspect_states(name: str, index: int, manifest: dict, arrays: dict):
         tokens = run.get("tokens", [])
         ent = arrays.get(run.get("entropy"))
         q = arrays.get(run.get("quality"))
+        lf = arrays.get((run.get("layer_fidelity") or {}).get("preservation"))
         pts = arrays.get(run.get("points"))
         feats = run.get("features") or {}
         fid, fact = arrays.get(feats.get("top_id")), arrays.get(feats.get("top_act"))
@@ -555,6 +591,8 @@ def _inspect_states(name: str, index: int, manifest: dict, arrays: dict):
                 rec = {**base, "run": run.get("label"), "layer": l, "token": t,
                        "text": text, "entropy": num(ent, l, t),
                        "quality": num(q, l, t), "top1": tok, "top1_p": p}
+                if lf is not None:
+                    rec["layer_fidelity"] = num(lf, l, t)
                 if per_token and l < pts.shape[1]:
                     rec.update(x=num(pts, t, l, 0), y=num(pts, t, l, 1),
                                z=num(pts, t, l, 2))
@@ -582,7 +620,13 @@ def _format_summary(s: dict) -> str:
             head += f", terrain {'x'.join(map(str, s['terrain']))}"
         lines.append(head)
         for r in s["runs"]:
-            q = f"  preservation {r['quality_mean']:.3f}" if r["quality_mean"] is not None else ""
+            f = r.get("fidelity")
+            q = "" if f is None else (
+                f"  within-layer preservation {f['mean']:.3f} (k={f['k']}, chance "
+                f"{f['chance']:.3f}; {f['low_fraction']:.0%} below)"
+                if f["metric"] == "within-layer" else
+                f"  pooled preservation {f['mean']:.3f} ({f['low_fraction']:.0%} below "
+                f"{f['low_fidelity']:g})")
             lines.append(f"  {r['label']}  {r['model'] or '?'}  {r['layers']} layers x "
                          f"{r['tokens']} tokens{q}  {json.dumps(r['prompt'])}")
     else:
@@ -762,6 +806,32 @@ def cmd_compare(args, ctx: Ctx) -> int:
         d["dtw"] = _plain(c.dtw)
         out.append({"a": 0, "b": i, "prompt_a": base.meta.get("prompt"),
                     "prompt_b": other.meta.get("prompt"), **d})
+    _print_json(out if len(out) > 1 else out[0], args.pretty)
+    return 0
+
+
+def cmd_basin(args, ctx: Ctx) -> int:
+    import attractor
+    import pipeline
+
+    trajs, _, manifests = _load_trajectories(_read_inputs(args.inputs))
+    if not trajs:
+        raise CLIError("no trajectories in the input")
+    draws = attractor.NULL_DRAWS if args.draws is None else args.draws
+    if draws < 1:
+        raise CLIError("--draws must be at least 1")
+    cfg = _terrain_config(args, manifests, ctx)
+    out = []
+    for traj in trajs:
+        ctx.info(f"{draws} surrogates for {traj.meta.get('prompt')!r} "
+                 f"({cfg.gauge}/{cfg.projection}/{cfg.density})")
+        null = pipeline.basin_null(cfg, traj, draws=draws)
+        d = _plain(null)
+        d["surrogate_ratios"] = (None if null.surrogate_ratios is None else
+                                 [None if r != r else r for r in d["surrogate_ratios"]])
+        out.append({"prompt": traj.meta.get("prompt"), **d,
+                    "projection": cfg.projection, "gauge": cfg.gauge,
+                    "density": cfg.density, "explanation": attractor.explain_null(null)})
     _print_json(out if len(out) > 1 else out[0], args.pretty)
     return 0
 
@@ -983,6 +1053,12 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("-f", "--force", action="store_true",
                        help="overwrite FILE if it exists; allow binary to a terminal")
 
+    def lens_arg(p):
+        p.add_argument("--lens", default="logit", metavar="LENS",
+                       help="readout: logit (raw lens, biased at early layers; default), "
+                            "tuned (the published tuned lens for --model), or a "
+                            "tuned-lens directory")
+
     p = add("capture", "prompts -> trajectory .mtj, one container per prompt",
             epilog="examples:\n  mottled capture \"The cat sat\" -o run.mtj\n"
                    "  cat prompts.txt | mottled capture --model gpt2 | mottled project > s.mtj")
@@ -998,6 +1074,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dtype", default="float32", help="float32 | float16 | bfloat16")
     p.add_argument("--no-logits", action="store_true",
                    help="omit logit-lens logits (smaller; scenes lose readout-change onsets)")
+    lens_arg(p)
     p.add_argument("--full", action="store_true",
                    help="also keep the (V, D) embedding matrix and vocabulary")
     out_args(p)
@@ -1009,6 +1086,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("inputs", nargs="*", metavar="FILE",
                    help="trajectory .mtj files or streams ('-' or none = stdin)")
     p.add_argument("--projection", choices=["pca", "umap"], default=None)
+    p.add_argument("--gauge", choices=["none", "rms", "center", "rms+center"], default=None,
+                   help="what the projection is fitted on: rms+center takes out "
+                        "attention sinks and depth (default: none, the raw states)")
     p.add_argument("--density", choices=["kde", "knn"], default=None)
     p.add_argument("--seed", type=int, default=None, help="projection/density seed")
     p.add_argument("--grid-size", type=int, default=None, metavar="N")
@@ -1048,6 +1128,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also write the analysis record as standalone JSON")
     p.add_argument("--models", default=None, metavar="A,B",
                    help="compare several models on ONE prompt, in readout space")
+    lens_arg(p)
     out_args(p, default="scene.mtj")
     p.set_defaults(func=cmd_export)
 
@@ -1116,6 +1197,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--token", type=int, default=-1, help="token position (default: last)")
     p.add_argument("--pretty", action="store_true", help="indent the JSON")
     p.set_defaults(func=cmd_compare)
+
+    p = add("basin", "trajectory .mtj -> JSON: is each run's basin more than slowing steps?",
+            desc="Test each run's density basin against surrogate runs that keep every "
+                 "token's starting state and step sizes but give each step another "
+                 "token's direction. Each surrogate is projected afresh under the same "
+                 "settings, so --projection umap is slow.",
+            epilog="example:\n  mottled capture \"The capital of France is\" | mottled basin | jq .verdict")
+    p.add_argument("inputs", nargs="*", metavar="FILE", help="'-' or none = stdin")
+    p.add_argument("--draws", type=int, default=None, metavar="N",
+                   help="surrogate runs (default: attractor.NULL_DRAWS, the declared "
+                        "criterion; fewer is a different test)")
+    p.add_argument("--projection", choices=["pca", "umap"], default=None)
+    p.add_argument("--gauge", choices=["none", "rms", "center", "rms+center"], default=None)
+    p.add_argument("--density", choices=["kde", "knn"], default=None)
+    p.add_argument("--seed", type=int, default=None, help="projection, density and surrogate seed")
+    p.add_argument("--grid-size", type=int, default=None, metavar="N")
+    p.add_argument("--config", default=None, metavar="FILE.json",
+                   help="MarbleConfig fields as JSON (an analysis record works too)")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="set any MarbleConfig field; repeatable")
+    p.add_argument("--pretty", action="store_true", help="indent the JSON")
+    p.set_defaults(func=cmd_basin)
 
     p = add("sae", "trajectory .mtj + SAE .npz -> JSON fit report and top features",
             epilog="example:\n  mottled capture \"a b\" | mottled sae --sae res.npz | jq '.[0].top_features'")

@@ -17,6 +17,7 @@ from dataclasses import replace
 
 import numpy as np
 
+import attractor as attractor_mod
 import cache as cache_mod
 import compare as compare_mod
 import density as density_mod
@@ -86,17 +87,7 @@ def model_revision(name: str, model=None) -> str | None:
                 st = f.stat()
                 h.update(f"{f.name}:{st.st_size}:{st.st_mtime_ns};".encode())
         return "local:" + h.hexdigest()[:16]
-    try:
-        from huggingface_hub import try_to_load_from_cache
-
-        hit = try_to_load_from_cache(str(name), "config.json")
-    except Exception:  # not installed, or not a repo id
-        return None
-    if isinstance(hit, str):
-        parts = Path(hit).parts
-        if "snapshots" in parts:
-            return parts[parts.index("snapshots") + 1]
-    return None
+    return provenance_mod.hub_commit(name)
 
 
 # Pipeline: capture -> project -> compute_density -> mesh -> trajectory
@@ -121,14 +112,9 @@ def run_pipeline(cfg: MarbleConfig, prompt: str, model=None, tokenizer=None,
     traj = _capture_with(cfg, prompt, model=model, tokenizer=tokenizer,
                          input_ids=input_ids)
 
-    coords, projector = projection_mod.project(
-        traj.hidden, method=cfg.projection, n_components=cfg.n_components, seed=cfg.seed
-    )
-    quality = projection_mod.projection_quality(traj.hidden, coords, projector)
-    landscape = density_mod.compute_density(
-        coords, method=cfg.density, grid_size=cfg.grid_size, padding=cfg.grid_padding,
-        bootstrap=cfg.density_bootstrap, seed=cfg.seed,
-    )
+    space = projection_mod.gauge([traj.hidden], cfg.gauge)[0]
+    coords, projector, landscape = _terrain(cfg, space, bootstrap=cfg.density_bootstrap)
+    quality = projection_mod.projection_quality(space, coords, projector)
     surface = terrain_mod.mesh(
         landscape, smooth_sigma=cfg.smooth_sigma,
         height_scale=cfg.height_scale, invert=cfg.invert_terrain,
@@ -158,6 +144,38 @@ def run_pipeline(cfg: MarbleConfig, prompt: str, model=None, tokenizer=None,
     return result
 
 
+def _terrain(cfg: MarbleConfig, space: np.ndarray, bootstrap: int = 0):
+    """One run's gauged states -> (coords, projector, landscape): the
+    projection fitted on them and the density over the result."""
+    coords, projector = projection_mod.project(
+        space, method=cfg.projection, n_components=cfg.n_components, seed=cfg.seed
+    )
+    landscape = density_mod.compute_density(
+        coords, method=cfg.density, grid_size=cfg.grid_size, padding=cfg.grid_padding,
+        bootstrap=bootstrap, seed=cfg.seed,
+    )
+    return coords, projector, landscape
+
+
+def basin_null(cfg: MarbleConfig, traj: StateTrajectory,
+               draws: int = attractor_mod.NULL_DRAWS) -> attractor_mod.BasinNull:
+    """One run's basin against the step-direction null (`attractor.basin_null`),
+    under `cfg`'s own gauge, projection and density estimator. Every surrogate
+    is projected afresh, so `draws` UMAP fits is slow; PCA takes seconds."""
+    def basin_of(space):
+        coords, _, landscape = _terrain(cfg, space)
+        return attractor_mod.members_of(coords, landscape)
+
+    space = projection_mod.gauge([traj.hidden], cfg.gauge)[0]
+    return attractor_mod.basin_null(space, basin_of, draws=draws, seed=cfg.seed)
+
+
+def _lens(cfg: MarbleConfig):
+    """The tuned lens `cfg.lens` names, or None for the raw logit lens."""
+    import tuned_lens
+    return tuned_lens.resolve(cfg.lens, cfg.model)
+
+
 def _capture_with(cfg: MarbleConfig, prompt: str, model=None, tokenizer=None,
                   input_ids=None) -> StateTrajectory:
     """One validated capture under the config's capture knobs.
@@ -175,6 +193,7 @@ def _capture_with(cfg: MarbleConfig, prompt: str, model=None, tokenizer=None,
         capture_components=cfg.capture_components,
         capture_attention=cfg.capture_attention,
         input_ids=input_ids,
+        lens=_lens(cfg),
     )
     target = model if model is not None else cfg.model
     if cfg.generate_tokens > 0:
@@ -222,13 +241,13 @@ def chat_reply(tokenizer, traj: StateTrajectory) -> str:
 def _assemble_scene(cfg: MarbleConfig, trajs: list[StateTrajectory]) -> dict:
     """Shared multi-run assembly: joint projection, one terrain from the
     union of all runs' states, draped trajectories, comparisons vs run 0."""
+    spaces = projection_mod.gauge([t.hidden for t in trajs], cfg.gauge)
     coords_list, projector = projection_mod.project_joint(
-        [t.hidden for t in trajs],
-        method=cfg.projection, n_components=cfg.n_components, seed=cfg.seed,
+        spaces, method=cfg.projection, n_components=cfg.n_components, seed=cfg.seed,
     )
     quality_list = [
-        projection_mod.projection_quality(t.hidden, c, projector)
-        for t, c in zip(trajs, coords_list)
+        projection_mod.projection_quality(s, c, projector)
+        for s, c in zip(spaces, coords_list)
     ]
     union = np.concatenate([c.reshape(-1, cfg.n_components) for c in coords_list])
     landscape = density_mod.compute_density(
@@ -575,7 +594,8 @@ def run_intervention(cfg: MarbleConfig, prompt: str, interventions: list,
                        top_k=cfg.top_k, device=cfg.device, dtype=cfg.dtype,
                        keep_logits=cfg.keep_logits,
                        capture_attention=cfg.capture_attention,
-                       capture_components=cfg.capture_components)
+                       capture_components=cfg.capture_components,
+                       lens=_lens(cfg))
     branch.validate()
 
     result = {"prompts": [prompt, prompt], "prompt": prompt,
@@ -605,7 +625,7 @@ def run_intervention(cfg: MarbleConfig, prompt: str, interventions: list,
                 scale=float(np.linalg.norm(iv.vector)),
                 baseline=baseline, branch=branch, seed=cfg.seed,
                 device=cfg.device, dtype=cfg.dtype, top_k=cfg.top_k,
-                capture_attention=cfg.capture_attention)
+                capture_attention=cfg.capture_attention, lens=_lens(cfg))
     return result
 
 

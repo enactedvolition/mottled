@@ -16,6 +16,7 @@ then open <http://localhost:8000/viewer/>. On startup the viewer tries
 
 Loading a file:
 
+- pick a bundled scene from **MTJ library** (only the selected scene loads), or
 - drag a `.mtj` anywhere onto the page, or
 - click **Open .mtj…**, or
 - pass a page-relative URL: `http://localhost:8000/viewer/?file=samples/single.mtj`.
@@ -23,6 +24,13 @@ Loading a file:
 Files of `kind: "trajectory"` are recognized but not rendered — the viewer
 asks you to export a `kind: "scene"` file instead (scenes carry the projected
 terrain and draped trajectory points; raw trajectories don't).
+
+The Qwen3.5 body-switch scenes are CPU BF16 replays of four prompts from
+the original FP32 pilot. The model picked `send` in all four replays.
+Each scene has its own joint PCA; do not compare their coordinates or
+interpret the logit-lens curves as causal evidence. See the
+[capture record](samples/body-switch/qwen35-body-switch.capture-meta.json) for the exact
+inputs, model revision and final-logit parity check.
 
 ## Controls
 
@@ -40,15 +48,29 @@ terrain and draped trajectory points; raw trajectories don't).
 
 The uncertainty controls surface two honesty signals the format now carries.
 The **uncertainty toggle** washes the terrain toward amber where the density
-estimate is least stable across bootstrap resamples — the height there is
-bandwidth artifact more than measurement. The inspector's **nbhd preserved**
+estimate is least stable across bootstrap resamples. That is a lower bound,
+not a confidence statement: the bootstrap treats dependent states as
+independent and holds the bandwidth fixed, so terrain that stays its own
+colour is not thereby confirmed. The inspector's **nbhd preserved**
 line reports how much of a state's hidden-space neighborhood survived the 2-D
 projection at the point you hover: a low percentage means the flattened
-position is not to be trusted.
+position is not to be trusted. It, and the reading panel's fidelity line,
+read the scene's within-layer score (`layer_fidelity`) and say so; a scene
+without one (older, or prompts of six tokens or fewer) falls back to the
+score pooled across layers, which mixes in neighbors from other layers and on
+GPT-2 cannot tell PCA from a random projection.
 
 Run A is drawn solid; runs B, C, … get dash patterns and reduced opacity,
 with labels prefixed `B · token` etc. Comparison summaries (`hausdorff`,
 `dtw_normalized`, `shared_tokens`) appear under the runs list when present.
+
+Below them, the curves panel draws per-layer measurements no projection
+stands between: each run's `relative` distance and `cosine` to run A at the
+final token (from the comparisons, full hidden space), and the readout of a
+chosen token at each run's final position, read from the per-state `topk`.
+Outside the top-k only the k-th probability is recorded, so those layers get
+a ceiling tick rather than a point. A scene projected with a gauge (`mottled
+project --gauge rms+center`) names it in "Reading this scene".
 
 ## What the viewer expects from the format
 
@@ -61,8 +83,9 @@ Everything is per `docs/mtj-format.md`, version 1:
   (`(W,)`, `(H,)`, `(H, W)`; `z[i][j]` is the height at `(x[j], y[i])`) plus
   optional `terrain.{density,se}` `(H, W)` uncertainty layers;
 - `runs[]`, each with a required `points` array `(N, L, 3)` and optional
-  `entropy` `(L, T)`, `quality` `(L, T)` (projection fidelity),
-  `attention` `(L-1, T, T)`, and manifest `topk`
+  `entropy` `(L, T)`, `quality` `(L, T)` (projection fidelity, pooled across
+  layers), `layer_fidelity.preservation` `(L, T)` (within-layer, what the flag
+  reads), `attention` `(L-1, T, T)`, and manifest `topk`
   `[L][T][k]` of `[token, prob]` pairs;
 - array references are resolved strictly through `manifest.arrays` — never by
   the `run{i}.` naming convention;
@@ -116,3 +139,28 @@ The colouring, rings and readout text are pure helpers in `mtj.js`
 - `main.js`, `index.html`, `style.css` — the viewer app.
 - `tests/parser.test.js` — run with `node --test viewer/tests/` from the
   repo root.
+
+## Model loading policy
+
+The picker accepts files up to 1.5 GiB. That ceiling applies to input bytes.
+The browser also needs space for the download chunks, assembled buffer, hashing,
+decoded tensors and inference. Smaller devices may run out of memory below it.
+Parsing still runs on the main thread. These checks do not sandbox the viewer.
+
+Catalog URLs pin a repository revision. Update the revision, exact byte count
+and SHA-256 together after reviewing and hashing the new file. The browser
+checks the length and digest of downloads and cache hits. A bad cache entry
+is evicted and the load fails. Retry to download again. Existing entries
+under old URLs may remain in browser storage until cleared.
+
+Custom weights have no trusted digest. Check their source independently.
+Use a file drop or a CORS-enabled direct HTTPS URL (HTTP on loopback is
+allowed for development). Redirecting custom links, including many Hub
+links, require downloading the file first and dropping it into the viewer.
+The picker omits credentials and referrers and does not persist custom
+downloads. The model host still sees the request. Catalog redirects are
+allowed because the final bytes must match the pinned digest.
+
+Run `node --test viewer/tests/` and `python -m pytest tests/test_gguf_conformance.py`
+for offline regression checks. The scheduled workflow also runs these suites
+on demand and treats empty suites and skipped cases as failures.

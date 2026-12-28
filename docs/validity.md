@@ -78,7 +78,18 @@ when hundreds or thousands of dimensions become two or three.
 neighborhood preservation, PCA reconstruction residual, and explained
 variance; the explorer prints the fidelity header inline and flags
 low-preservation states on the terrain; `attractor.explain` folds the
-basin's own preservation into its prose.
+basin's own preservation into its prose. The flag, the header, the prose
+and the viewer's reading panel all read **within-layer** preservation (each
+state's nearest neighbors among its own layer's states, the worse of
+euclidean and cosine) against its chance level: a state is flagged when it
+keeps no more of its neighbors than a random placement would (below chance,
+k / (T − 1)). Read the mean against that chance level too; the flag only
+marks the states at or under it. Preservation pooled across layers mixes in
+cross-layer neighbors: on GPT-2 small it ranks a random projection above PCA
+(0.339 vs 0.318) where the within-layer score ranks them correctly (0.447 vs
+0.550). A run of six tokens or fewer has no within-layer score that can
+discriminate (every other state is a neighbor), so there the flag falls back
+to the pooled score and says so; read those flags with that weakness in mind.
 
 **What that does not cover.** A good *average* fidelity score does not
 validate the particular visually salient feature a reader interprets —
@@ -110,8 +121,13 @@ special regime of the model.
 resamples *individual states* with replacement. Because layer-token states
 within a run are highly dependent, that i.i.d. bootstrap understates
 uncertainty: it treats dependent observations as exchangeable, so
-`density_se` is a lower bound on the honest error, useful for spotting
-bandwidth artifacts but not for confidence statements about the model.
+`density_se` is a lower bound on the honest error, not a confidence
+statement about the model. On the bundled GPT-2 scenes it is about a fifth
+of a block bootstrap over token trajectories, and repeating states shrinks it
+though they add no information. Nor does it cover the bandwidth: every
+resample has the same size, so Scott's rule picks nearly the same bandwidth,
+and doubling that bandwidth moves the terrain by more than two SE in almost
+every cell. Low SE does not mean the shape is robust to the estimator.
 The honest upgrades, in order of strength:
 
 - **Block bootstrap** over prompts, token trajectories, or contiguous layer
@@ -124,8 +140,38 @@ The honest upgrades, in order of strength:
 - A **pre-specified operational criterion** for calling something a basin —
   threshold, null distribution, effect size — declared before looking.
 
-None of these are implemented yet; until they are, a basin from a single
-run is an observation about that run's projected states, full stop.
+**One null and a declared criterion now exist** (`attractor.basin_null`,
+`mottled basin`, the explorer's "Test against 200 surrogate runs"). They test
+the basin the explorer draws against surrogate runs that keep every token's
+starting state and step sizes but give each step another token's direction,
+so a pile-up that slowing steps or a drift every token shares would produce
+does not count. The criterion is fixed in code: 200 surrogates, α = 0.05.
+On synthetic walks with no basin planted, 2 of 37 testable runs survived;
+with five of twelve tokens converging, 19 of 19 did.
+
+It declines more often than it answers, and each refusal says why:
+
+- **A token on another scale.** GPT-2 small's position 0 has ~35× the
+  other tokens' norm. With it in the picture, every raw-space basin of five
+  prompts "survived" a first version of this null; with position 0 dropped,
+  or each state scaled to unit RMS, none did. The null refuses a token above
+  2× (no token without a sink measured above 1.40×) and says to use the
+  `rms` gauge.
+- **Not a region.** A basin holding more than half the states is the
+  typical state, not a concentration. The explorer's half-peak basin
+  usually is: 57–87% of states on those five GPT-2 prompts under the
+  raw, `rms` and `rms+center` gauges (`center` keeps the sink and is refused). The density estimate is smooth over the whole cloud, and even 30
+  states pulled 99% of the way together did not shrink the basin below 71%.
+- **One token, a band of depth, or too few comparable surrogates.**
+
+So on GPT-2 there is, so far, no basin to test: with the sink gauged out,
+the basin is most of the picture. Surviving the null would show a state
+concentration region that step sizes do not explain, in this run. It would
+not show the model uses it; that takes an intervention. The block
+bootstrap, a prompt ensemble, matched random prompts, and a basin
+definition that can localize remain undone. Until a basin survives, one
+from a single run is an observation about that run's projected states,
+full stop.
 
 ## "Dynamics" is three different things
 
@@ -157,11 +203,32 @@ predictions and entropies are therefore **probe/readout diagnostics** —
 "what the output head would say if pointed here" — not evidence that the
 model "believes" or has committed to a token at that layer.
 
-Stronger validation, none of it implemented here: tuned-lens or affine
-probes fitted on held-out prompts, compared against the raw lens;
-intermediate prediction stability compared against actual causal
-predictiveness of those states; calibration and rank correlation between
-intermediate readout scores and the final output distribution.
+The raw lens is not only unvalidated but **biased**, and measurably so. On
+GPT-2 (mean over four prompts) its layer-0 readout sits 40.5 nats of KL from
+the model's own output distribution and layers 1–3 sit 4.6–5.2; early
+layers read as the input token, not as an early draft of the prediction. So
+a raw-lens onset — "top-1 is X from layer N" — says as much about where the
+head's basis becomes legible as about where the computation arrives.
+
+**What is implemented.** `--lens tuned` (`MarbleConfig.lens`,
+`tuned_lens.py`) reads every layer but the last through the tuned lens of
+Belrose et al. (2023): a per-layer affine translator fitted to minimise KL
+from the model's own output, as published for GPT-2, Pythia-deduped,
+Llama-2/3 and OPT, or any directory the `tuned-lens` package trains. On the
+same prompts it brings layer 0 to 4.7 nats and layers 1–3 to 1.6–1.9. Every
+trajectory records which lens produced its readouts (`meta["lens"]`, and per
+run in the analysis record). The viewer's inspector, the explorer's top
+predictions and the basin prose name the lens and, for the raw one, say it is
+biased at early layers; comparison onsets (`readout_changed`), `mottled
+inspect` and plot hover text do not yet.
+
+**What remains.** A tuned lens is still a readout: a better-calibrated
+answer to "what would the head say", not the model's belief. It was fitted on
+the lens authors' corpus, not your prompts, and against one revision of the
+weights (`base_model_revision`, recorded). No published lens covers Qwen, the
+default modern model here; train one with the `tuned-lens` package. Still not
+implemented: intermediate prediction stability compared against the causal
+predictiveness of those states, and calibration of intermediate readouts.
 
 ## A blast monitor is a held-out readout
 

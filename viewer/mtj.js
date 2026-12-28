@@ -153,6 +153,15 @@
       };
     };
 
+    const resolveLayerFidelity = (e, T) => {
+      if (!e || typeof e !== "object" || Array.isArray(e)) return null;
+      const p = typeof e.preservation === "string" ? arrays[e.preservation] || null : null;
+      if (!p || p.shape.length !== 2 || p.shape[1] !== T) return null;
+      const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+      // (L, T) float32; chance = k / (T - 1), what a random placement keeps
+      return { preservation: p, k: num(e.k), chance: num(e.chance) };
+    };
+
     const t = manifest.terrain || {};
     const terrain = {
       x: resolve(t.x, "terrain.x"),
@@ -178,6 +187,11 @@
         points,
         entropy: r.entropy ? resolve(r.entropy, `run ${i} entropy`) : null,
         quality: r.quality ? resolve(r.quality, `run ${i} quality`) : null,
+        // optional: what the low-fidelity flag reads (projection.fidelity_basis)
+        // — within-layer preservation with its k and chance level. Absent
+        // from older scenes and from runs too short for it; reading.js then
+        // falls back to `quality`. Malformed reads null, like `features`.
+        layerFidelity: resolveLayerFidelity(r.layer_fidelity, (r.tokens || []).length),
         attention: r.attention ? resolve(r.attention, `run ${i} attention`) : null,
         topk: r.topk || null,
         // optional decode record (writers >= scene-v4): prompt/continuation
@@ -196,8 +210,18 @@
     });
     if (!runs.length) throw new Error("corrupt scene: no runs");
 
-    return { manifest, arrays, meta: manifest.meta || {}, terrain, runs,
-             comparisons: manifest.comparisons || [],
+    // Optional per-layer divergence curves on each comparison (statefile.
+    // save_scene): the compared token's |h_b - h_a| / |h_a| and cosine against
+    // run 0, in full hidden space. A missing, non-string, dangling or
+    // non-1-D ref reads null and the viewer draws no curve for it.
+    const curve = (ref) => {
+      const a = typeof ref === "string" ? arrays[ref] || null : null;
+      return a && a.shape.length === 1 ? a : null;
+    };
+    const comparisons = (Array.isArray(manifest.comparisons) ? manifest.comparisons : [])
+      .map((c) => ({ ...c, relative: curve(c && c.relative), cosine: curve(c && c.cosine) }));
+
+    return { manifest, arrays, meta: manifest.meta || {}, terrain, runs, comparisons,
              blast: resolveBlast(manifest.blast, manifest.meta, arrays, runs[0]) };
   }
 
@@ -219,6 +243,7 @@
       return a.shape.every((s, i) => shape[i] == null || s === shape[i]) ? a : null;
     };
     const strings = (x) => (Array.isArray(x) ? x.map(String) : []);
+    const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
     const layouts = (Array.isArray(b.layouts) ? b.layouts : []).map((lay) => {
       if (!lay || typeof lay !== "object") return null;
       const positions = arr(lay.positions, [n, L, 2]);
@@ -235,6 +260,8 @@
         driver: typeof lay.driver === "string" ? lay.driver : null,
         positions,                              // (N, L, 2) float32
         quality: arr(lay.quality, [L, n]),      // (L, N) or null
+        k: num(lay.k),                          // what quality was scored at; null in
+        chance: num(lay.chance),                // older scenes (the plain cut then)
         exact: strings(lay.exact), fitted: strings(lay.fitted),
         projected: strings(lay.projected),
         arrays: extra,                          // monitor: auroc, null05, null95 (L,), labelled (N,)
@@ -596,7 +623,76 @@
     };
   }
 
+  // ---- per-layer curves at the final token ----------------------------
+  // compare.compare reads each run at its final token, and the readout
+  // curves read the same one, so every curve in the panel is one position.
+
+  // the final position's top-k at layer l, or null
+  const finalTopk = (run, l) => {
+    const layer = run && Array.isArray(run.topk) ? run.topk[l] : null;
+    const state = Array.isArray(layer) ? layer[layer.length - 1] : null;
+    return Array.isArray(state) && state.length ? state : null;
+  };
+
+  /* The tokens a readout curve can follow: everything in any run's
+   * final-layer top-k at its final position, the most probable first (by
+   * the highest probability any run gives it there). */
+  function readoutTokens(runs) {
+    const best = new Map();
+    for (const r of runs || []) {
+      const top = r && Array.isArray(r.topk) ? finalTopk(r, r.topk.length - 1) : null;
+      for (const [tok, p] of top || [])
+        if (typeof p === "number" && !(best.get(tok) >= p)) best.set(tok, p);
+    }
+    return [...best.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  }
+
+  /* One run's readout of `token` at its final position, per layer, from the
+   * per-state top-k the scene carries. Where the token is outside the top-k
+   * nothing was recorded: `p` is NaN there and `ceiling` holds the k-th
+   * probability, the most it can be. Null for a run without a top-k. */
+  function readoutCurve(run, token) {
+    if (!run || !Array.isArray(run.topk) || !run.topk.length) return null;
+    const L = run.topk.length;
+    const p = new Float64Array(L).fill(NaN), ceiling = new Float64Array(L).fill(NaN);
+    for (let l = 0; l < L; l++) {
+      const top = finalTopk(run, l);
+      if (!top) continue;
+      const hit = top.find((e) => e[0] === token);
+      if (hit && typeof hit[1] === "number") p[l] = hit[1];
+      else if (!hit && typeof top[top.length - 1][1] === "number") ceiling[l] = top[top.length - 1][1];
+    }
+    return { p, ceiling };
+  }
+
+  /* The series the curves panel draws, as data: {run, values} per run, NaN
+   * where nothing was recorded. "distance" and "cosine" are the comparisons'
+   * hidden-space curves, one per run after the first; "readout" is `token`
+   * read at every run's final position, each series with its `ceiling`.
+   * Null when the scene has nothing to draw for `kind`. */
+  function curveSeries(scene, kind, token) {
+    const runs = (scene && scene.runs) || [];
+    const out = [];
+    if (kind === "readout") {
+      runs.forEach((r, i) => {
+        const c = readoutCurve(r, token);
+        if (c) out.push({ run: i, values: c.p, ceiling: c.ceiling });
+      });
+      return out.length ? out : null;
+    }
+    const key = kind === "cosine" ? "cosine" : "relative";
+    const comps = (scene && scene.comparisons) || [];
+    // run 0 against each later run, in order; a scene whose runs differ in
+    // depth carries fewer, and there is no layer-for-layer pairing to draw
+    if (comps.length !== runs.length - 1) return null;
+    comps.forEach((c, j) => {
+      if (c && c[key] && c[key].data) out.push({ run: j + 1, values: Float64Array.from(c[key].data) });
+    });
+    return out.length ? out : null;
+  }
+
   return { parse, loadScene, decodeFloat16, SUPPORTED_VERSION,
+           readoutTokens, readoutCurve, curveSeries,
            isGeneratedToken, generationStep, continuationText, decodeSummary,
            generationBoundary, featureAt, featureFitSummary,
            neighborsAt, componentShareAt,

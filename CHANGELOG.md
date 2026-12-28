@@ -2,6 +2,295 @@
 
 ## Unreleased
 
+### A local model that can read its own trajectory
+- **`models/llamacpp.py`** produces trajectories from a GGUF model running in
+  PrismML's llama.cpp, using the states of the decode that wrote the text. The
+  logit lens is streamed from the file, Bonsai's rotated head included, and
+  refuses to report if its last layer disagrees with the model's own output.
+- **`experiments/self_reading.py`** gives that model `read_trajectory`, a tool
+  that runs Mottled on the last tokens it wrote (up to 64). The reading comes
+  when the model ends its turn with the call, and the reply resumes in a new
+  turn. `--sham` shuffles the readings on
+  a sealed coin flip, the control for whether they are used at all.
+
+## 0.3.0 — 2026-12-01
+
+### The two trust-signal gaps #62 left, and the basin prose #76 left
+- **`mottled inspect` reports what the low-fidelity flag reads.** It printed
+  the pooled `quality` mean as "preservation" while every other surface reads
+  within-layer preservation. The summary now carries `fidelity` (metric, k,
+  chance, mean, share below the cut), the text names the measure and its
+  chance level, and `--ndjson` adds each state's `layer_fidelity`. A run too
+  short for a within-layer score is labelled pooled. `quality_mean` keeps
+  its meaning.
+- **The blast panel cuts at chance.** A blast layout's quality was already
+  scored within each layer, but the scene recorded no k, so the viewer
+  applied the plain 0.5. Each layout now records `k` and `chance` (k / (N − 1),
+  `projection.preservation_chance`), and the reading panel cuts there. Older
+  scenes have neither and keep the plain cut.
+- **The explorer says when the basin is not a region.** Above half the
+  states, `attractor.explain` and the scene's callout say it is most of the
+  picture and that the basin null does not test it; on five GPT-2 prompts
+  that was 57–87% of states (#76). The README's "What it is" says the same.
+
+### The SAE preprocessing trap, measured properly
+- **README and field notes now give the spread, not one prompt.** jbloom's
+  GPT-2 layer-8 SAE reconstructs layer 8 with 20–35% error from a processed
+  TransformerLens capture and 43–349% (median 110%) from raw HF states, over
+  five prompts; the old "~342%" was the first prompt alone. TL with its
+  processing turned off reproduces the raw numbers exactly, so the
+  processing is the cause.
+- **TransformerLens 4 does not process weights by default.** On 4.4.0 a
+  default `TransformerBridge` capture mis-fits these SAEs exactly as raw HF
+  does; `process_weights()` or `enable_compatibility_mode()` restores
+  20–35%. The README says so.
+- **`models.hooked.from_cache` says what to pass** when a string prompt
+  re-tokenizes to a different length than the cache (a run with
+  `prepend_bos=False`), instead of failing on a bare count mismatch.
+
+### TransformerLens 4
+- **The `tlens` extra moves to `transformer-lens>=4`**, and `mottled
+  parity`'s TransformerLens row runs on `TransformerBridge.boot_transformers`
+  with its defaults (no weight processing), since 4.0 removed
+  `HookedTransformer` and `from_pretrained_no_processing`. The row still
+  loads without TL's prepended BOS. `models.hooked.from_cache` and
+  `from_hooked_transformer` already worked on the bridge unchanged: it keeps
+  the `resid_pre`/`resid_post` cache keys and `ln_final`, `unembed`, `W_E`.
+  A capture's `meta.family` now names the class that produced it instead
+  of always saying "HookedTransformer". The evidence workflow pins
+  `transformer-lens==4.4.0`. Measured on 4.4.0 (this session, CPU): every
+  TransformerLens cell passes on the three default models, with the largest
+  state deviation 1.33e-5 relative (Pythia-160m). The bridge is close to
+  HF, not bit-identical; `docs/field-notes.md` has the numbers.
+
+### A null for the basin
+- **`attractor.basin_null`** (`mottled basin`, and a button in the
+  explorer's "Why this attractor") tests a run's basin against 200 surrogate
+  runs that keep every token's starting state and step sizes but give each
+  step another token's direction, each projected afresh. It asks whether
+  members from different tokens sit closer together than slowing steps and
+  shared drift explain, with the criterion (200 surrogates, α = 0.05) fixed
+  in code. Calibrated on synthetic walks: 2 of 37 testable runs survived
+  with no basin planted, and 19 of 19 with one.
+- **It refuses rather than answers** when a token's states are more than 2×
+  the others' norm (GPT-2's position 0 is ~35×, and made every raw-space
+  basin "survive" a first version), when the basin holds more than half
+  the states, when it is one token or a band of depth, and when fewer than
+  19 surrogates are comparable.
+- **On five GPT-2 small prompts there is no basin to test yet.** The
+  explorer's half-peak basin holds 57–87% of states under each gauge that
+  does not keep the sink; it
+  is the plateau of a smooth density, not a region. `docs/validity.md` has
+  the numbers.
+
+### Caught up with the field (re-verified 2026-11-16)
+- **`docs/field-notes.md` re-verified** after three months. Every version
+  and Hub entry was checked again, and the file adds what appeared or was
+  missed since: TransformerLens 3.0's `TransformerBridge` and 4.0's removal
+  of `HookedTransformer` (Mottled's `tlens` extra stays pinned `<4`; moving
+  parity to the bridge is the open item), Gemma Scope 2, Qwen's Qwen3.5 SAEs,
+  Qwen3 transcoders for `circuit-tracer`, natural language autoencoders,
+  and the workspace-lens line (J-lens, R-lens, J++). **Correction:** the
+  2026-08-05 table missed Qwen3.5 SAEs and Gemma Scope 2, which both existed
+  then, so its "only fully-ungated modern feature path" claim was already
+  wrong. The dictionary gap is now about 1.5 orders of magnitude, not ~2.
+  `ROADMAP.md`'s copy of those claims is updated to match.
+- **`experiments/jacobian_lens.py --backward lrp`** fits the R-lens: the
+  J-lens estimator with LRP rules in the backward (LN-rule on residual
+  RMSNorms, identity rule on the gate activation, half rule on gate × up).
+  Forward values are bit-identical; each rule is pinned against its formula
+  and its test fails with the rule broken. Unsupported layouts are refused.
+  The lens records `lens_kind: "relevance"` and reads as "R-lens". **No
+  result is claimed:** the post reports no advantage on its smallest models,
+  and Mottled has not measured one.
+- **Fixed: the viewer called a Jacobian-lens scene a "tuned lens".** It named
+  the readout from the `config.lens` string, and a lens directory can hold a
+  Jacobian lens or an R-lens, neither of them KL-trained. It now uses the
+  runs' recorded `lens.kind`, as `tuned_lens.readout_name` does, and falls
+  back to `config.lens` only for older records. This was listed as a known
+  gap in `experiments/README.md` and is closed here.
+
+### Gauge and per-layer curves
+- **`MarbleConfig.gauge`** (`mottled project --gauge`, the explorer's Gauge
+  box) sets what the projection is fitted on: `none` (default, unchanged),
+  `rms` (each state at unit RMS), `center` (each layer's mean over every run
+  removed) or `rms+center`. On four arms of a Qwen2.5-1.5B prompt, the raw
+  PCA's 99.6% explained variance was one token: position 0, 3.6% of the
+  states, held 96.7% of the 2-D spread. With `rms+center` it holds 6.6%, PC1
+  no longer tracks depth, and within-layer fidelity rises from 0.31 to 0.42.
+  The 2-D plane then explains 13% of the gauged states' variance, which is
+  the honest size of what a 2-D map can show there. Fidelity is measured
+  against the gauged states, and the scene's provenance line names the gauge.
+  The SAE feature field is refused on a gauged scene: its plane inverts into
+  the gauged states, not the residual stream.
+- **Comparisons carry per-layer divergence curves**: `relative`
+  (`|h_b - h_a| / |h_a|`) and `cosine` at the compared token, in full hidden
+  space, as `(L,)` arrays in the scene (`docs/mtj-format.md`).
+- **The viewer has a curves panel** under the comparisons table: those two
+  curves, and a readout of any final-layer top-k token per layer at each
+  run's final token, read from the per-state top-k the scene already carries.
+  Where the token falls outside the top-k only the k-th probability is known,
+  and the panel draws that as a ceiling tick, never as a value. Older scenes
+  show the readout only; blast scenes show no panel.
+
+### Jacobian lens and a registered follow-up
+- **`experiments/jacobian_lens.py`** fits the corpus-averaged Jacobian from
+  each state to the last (Gurnee et al. 2026, with their reference
+  implementation's estimator) and writes it as a tuned-lens directory, so
+  `capture --lens DIR` reads h as head(norm(J h)). A test pins the estimator
+  against the full autograd Jacobian. `tuned_lens` now carries a lens's
+  `kind` from its directory into the trajectory record, so a Jacobian lens is
+  named "Jacobian lens" rather than "tuned lens"; the viewer still labels
+  such a scene "tuned lens" (known gap). `experiments/` is not packaged.
+- **`introspection_workspace` is pre-registered** in `experiments/README.md`
+  before its code or any number: does the Jacobian-lens component of the
+  introspection run's concept directions make the untrained model identify
+  the written concept above the nothing-written rate?
+- **`experiments/introspection_workspace.py`** implements that plan, committed
+  after it: it refuses a lens that is not a Jacobian lens fit on the plan's
+  train documents for the same weights, splits each held-out direction by
+  NN-OMP, and scores every arm through the introspection experiment's own
+  write and readout. A failed control exits 1 after the outputs are written.
+  Not yet run on the registered model.
+- **Result (Arc 140V, bfloat16, registered run): H1 not supported.** On the
+  untrained Qwen2.5-1.5B-Instruct, the J component of the held-out concept
+  directions was identified at 0.254 against 0.245 with nothing written
+  (+0.009 [−0.031, +0.048]); it did not make the model say the concept word
+  either, and no concept's own token was among its selected atoms. Every
+  control passed. `experiments/results/introspection_workspace.summary.json`
+  is the run's summary byte for byte.
+- **`experiments/jacobian_lens.py --layers`** fits only the states asked for,
+  rooting the graph at the lowest (same estimator, a shorter backward); a
+  partial lens is refused as a readout.
+
+### Fixes
+- **Scenes name their weights again on transformers ≥ 5.20.** That release
+  stopped setting `config._commit_hash`, so every capture from a fresh
+  install recorded `revision: null` in its provenance, and nothing said so.
+  `capture.load_model` now reads the commit from the hub cache's snapshot
+  for the ref it loaded. A model loaded outside Mottled on ≥ 5.20 still
+  records `null`: transformers keeps the commit nowhere, and naming the
+  cache's current `main` instead could name weights the model does not
+  have.
+- **One answer to "which commit are these weights?"** That lookup had six
+  copies, and they disagreed about a local directory that shares a hub
+  repo's name: `experiments/introspection.py` recorded a pinned SHA for it,
+  though transformers loads the directory and ignores the pin. It is now
+  `provenance.hub_commit`, which never names a commit for a local
+  directory. `capture.load_model` takes `revision` and refuses a commit
+  other than the one asked for, so the experiments' pinned loads and the
+  explorer's go through the same function.
+
+### A registered introspection experiment
+- **`experiments/introspection.py`** asks whether a model, after LoRA
+  training, names a held-out concept written into its residual stream over
+  a held-out passage more often than with nothing written, and more often
+  than a priming question picks that concept. Design, hypothesis, decision
+  rule and known gaps (no safety evaluation yet, no natural states) are in
+  `experiments/README.md`, committed before any real-model number. The write
+  is a `capture.HookCapture` edit; an unedited pass is bit-identical to the
+  model's own. `experiments/` is not packaged.
+- **Result (Arc 140V, bfloat16, registered run): H1 not supported.** After
+  training, Qwen2.5-1.5B-Instruct answered "D" to every identification and
+  priming item, with or without a written vector (0.233 either way). It did
+  learn **where**: localization of held-out concept vectors rose from 0.201
+  to 0.954, against 0.415 for norm-matched random vectors. The summary is
+  committed byte-identical to the run's output; `experiments/README.md` has
+  the table and caveats.
+
+### Review fixes: what the trust signals measure, and what metrics are called
+- **The low-fidelity flag reads within-layer preservation.** The amber ✕
+  markers, the explorer's fidelity header, the basin's trust sentence, and
+  the viewer's reading panel and inspector all read neighborhood
+  preservation pooled across layers, which mixes in cross-layer neighbors:
+  on GPT-2 it ranks a random projection above PCA. They now read
+  within-layer preservation, the worse of euclidean and cosine
+  (`projection.fidelity_basis`), and name the measure they read. A run of
+  six tokens or fewer, where the within-layer score is 1.0 for any
+  projection, falls back to the pooled score and says so. The explorer's
+  "Neighborhood preservation per layer" chart, which plotted the pooled
+  score, now plots what the flag reads and is labelled with it.
+- **The within-layer flag is cut at chance.** A state is flagged when it
+  keeps no more of its within-layer neighbors than a random placement would:
+  below chance, k / (T − 1) (`projection.low_fidelity_cut`). A plain 0.5
+  cannot serve there: for prompts of 11 tokens or fewer chance is at or
+  above 0.5, and at 7 tokens it flagged nothing, not even a projection with
+  every layer shuffled. A cut halfway from chance to 1 saturated (tiny
+  model, 13 tokens: PCA 57% flagged); at chance it flags PCA 22%, random
+  projections 51% and the shuffle 77%. The mean against chance stays the
+  headline; the fraction counts states below chance. The pooled fallback,
+  and every older scene, keeps the plain `LOW_FIDELITY = 0.5` cut.
+- **`.mtj`: `runs[].layer_fidelity`** (additive, no version bump):
+  `{ "preservation" → (L, T), "k", "chance" }`, written when a run has the
+  within-layer score. `quality` keeps its meaning. The viewer prefers
+  `layer_fidelity` and falls back to `quality`, so the bundled samples,
+  written before it, report the same numbers as before, now labelled
+  "pooled across layers".
+- **Renamed:** `metrics.semantic_drift` is now `metrics.layer_cosine_drift`,
+  and the research-metrics key `avg_semantic_drift` is now
+  `avg_layer_cosine_drift` (the explorer's label follows). It is the cosine
+  distance between consecutive layers' states — a change of direction in
+  hidden space, not of meaning. The key reached no file format, analysis
+  record or CLI output, only the explorer's panel, so it was renamed rather
+  than kept alongside.
+- **Each research metric names its space.** The explorer's *Research
+  metrics* panel printed a projected path's length and curvature beside
+  hidden-space measurements as bare numbers. Each line now says where it was
+  measured — *projection*, *hidden space* or *readout* (`metrics.SPACE`) —
+  and a caption says that the projection ones measure the picture.
+- **The density SE is no longer called a confidence field.** `density.py`,
+  the README, `docs/mtj-format.md` and the viewer README described the
+  bootstrap SE as the terrain's confidence, and `docs/validity.md` as useful
+  for spotting bandwidth artifacts. It is neither: it treats dependent states
+  as independent (on the bundled GPT-2 scenes it is about a fifth of a block
+  bootstrap over token trajectories) and resamples at a near-fixed bandwidth
+  (doubling the bandwidth moves the terrain by more than two SE in 95% of
+  cells). The wording now says lower bound, and says what it cannot show.
+
+### Does a better lens predict what a patch does? (pre-registered)
+- **`experiments/patching.py`** overwrites the residual state at one site of
+  exact `input_ids` and returns the model's own final logits (not a lens),
+  clean and patched, with the state before and after and a provenance record
+  (resolved hub commit, dtype, ids, site, the written value's hash). A
+  self-patch is bit-identical; a revision that resolves to another commit is
+  refused. `experiments/` is not packaged, so none of this is public API.
+- **`experiments/lens_patch_predictiveness.py`** asks whether raw and tuned
+  lens readouts of a patched state anticipate the change in GPT-2's own
+  final log-odds, on 160 windows of 80 State of the Union excerpts
+  (`@stdlib/datasets-sotu@0.2.3`, public domain, committed with provenance).
+  Design, hypothesis, decision rules and sample size were committed in
+  `experiments/README.md` before any GPT-2 number from it existed. The run
+  fails unless the self-patch is exactly zero and the last-layer positive
+  control holds.
+- **Result (Evidence run 39001132978, controls passed).** The registered
+  hypothesis holds pooled over layers 1–11: ρ_tuned − ρ_raw = +0.124
+  [+0.056, +0.204]. It holds at 8 of 11 layers and is not distinguishable at
+  2, 3 and 11. The tuned lens also predicts the scale (calibration slope
+  0.75–1.03 against the raw lens's 0.13–0.52). It does **not** carry over to
+  norm-matched random patches: there neither lens predicts much, and for the
+  donor-token target the tuned lens ranks worse at layers 0, 1 and 11. The
+  summary is committed byte-identical to the run's output, and
+  `experiments/README.md` has the table and caveats.
+
+### A tuned lens, and a raw lens that says it is biased
+- **`--lens tuned`** (`MarbleConfig.lens`, `tuned_lens.py`) reads every
+  layer but the last through the published tuned lens for the model
+  (Belrose et al. 2023; GPT-2, Pythia-deduped, Llama-2/3, OPT) or through a
+  directory the `tuned-lens` package trained. On GPT-2 it brings layer 0's
+  readout from 40.5 to 4.7 nats of KL from the model's own output, and
+  layers 1–3 from 4.6–5.2 to 1.6–1.9. A lens for another depth or width is
+  refused, not truncated. Mottled applies lenses; it does not train them.
+- **Recorded.** Each trajectory's `meta["lens"]` and each run's entry in the
+  analysis record say which readout ran (a tuned lens adds its source, Space
+  commit and the base-model revision it was fitted against); the config's
+  `lens` reaches the scene through `capture | project`. Interventions and
+  their persistence controls run under the same lens as their baseline.
+- **Warned.** The viewer's inspector labels the top-k readout with its lens
+  ("logit lens — biased at early layers"), the explorer gains a *Readout
+  lens* selector and the same caption, and the basin prose names its lens.
+  `docs/validity.md` states the measured bias and what the tuned lens does
+  not fix.
+
 ### A command line that composes
 - **Stage commands that pipe.** `mottled capture` (prompts in, one trajectory
   `.mtj` container per prompt out), `mottled project` (a trajectory stream
@@ -48,6 +337,37 @@
   markup unescaped, a stored XSS via `?file=`; all are escaped, every scene value in markup is
   checked by a test, and `index.html` carries a Content-Security-Policy
   (`script-src 'self'`).
+- **Analysis verbs.** `mottled compare`, `sae` (fit report and top
+  features), `intervene` (divergence and effect against a norm-matched
+  random control; `-o` writes the scene) and `dose` (a `DoseSweep`) wrap
+  existing library calls and print JSON. `mottled arrays --format
+  npz|safetensors` exports a `.mtj`'s arrays, manifest included, for numpy,
+  torch or a notebook.
+- **Behaviour change:** bare `mottled` prints help instead of launching the
+  explorer, which is now `mottled ui` (`mottled app` still works and warns).
+- **Repair.** A steer applied at every position is scored as the mean shift
+  over all steered positions (`score_against_control(token=None)`), not the
+  last position's alone. MoE routing indices for interleaved stacks come
+  from the config (`decoder_sparse_step`, `mlp_only_layers`,
+  `first_k_dense_replace`/`moe_layer_freq`, `interleave_moe_layer_step`)
+  instead of being assumed to be the last n blocks.
+
+### Per-layer neighborhood preservation
+- Projection quality gains `per_layer` (k-NN preservation within each
+  layer, in both spaces), a cosine variant and `chance_layer`, its
+  expectation under random placement. The pooled score mostly measures
+  layer separation: on GPT-2 (8 prompts × 13 layers, as reported in #49) it
+  ranked a random projection above PCA (0.339 vs 0.318), while per layer
+  PCA leads (0.550 vs 0.447). The fields are optional, so existing callers
+  and `.mtj` files are unchanged.
+
+### The parity matrix runs clean
+- The `tlens` extra is capped at `transformer-lens>=1.14,<4`: 4.0 removed
+  `HookedTransformer`, so the unbounded extra installed a version Mottled
+  cannot import. `mottled parity`'s TransformerLens row loads GPT-2 without
+  TL's prepended BOS (HF prepends none, so the two sides compared different
+  token sequences), and its NNsight row gives a tokenizer with no pad token
+  the EOS token, since NNsight pads.
 
 ### The shotgun blast: one pellet per prompt
 - **`blast.py`** draws many prompts as one family: each prompt is one pellet,

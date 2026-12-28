@@ -86,7 +86,8 @@ a manifest looks like but not whether the bytes agree with it, so
 `mottled validate` also checks: the header and magic, strict JSON, 16-byte
 alignment of every array, `length = product(shape) × item size`, every
 array lying inside the blob, every array reference resolving, the shapes
-agreeing (`tokens` vs `T`, `entropy` / `quality` as `(L, T)`), and finite
+agreeing (`tokens` vs `T`; `entropy`, `quality` and `layer_fidelity` as
+`(L, T)`), and finite
 hidden states. Any language can write `.mtj`; `mottled validate FILE` is the
 conformance check.
 
@@ -108,8 +109,10 @@ hashes; this is where the file states them itself.
   "models": [                          // one entry per run, in run order
     { "id": "gpt2", "revision": "e7da7f2",  // hub commit, null if not from one
       "backend": "transformers", "family": "gpt2",
-      "device": "cpu", "dtype": "float32" }
-  ],
+      "device": "cpu", "dtype": "float32",
+      "lens": { "kind": "logit" } }    // the readout the logits are; a tuned
+  ],                                   // lens adds source, revision and
+                                       // base_model_revision. Absent: raw lens
   "environment": {
     "python": "3.11.9", "platform": "Linux-6.8.0-x86_64",
     "packages": { "numpy": "2.1.0", "torch": "2.4.0", … }
@@ -176,8 +179,9 @@ Fields:
   - `density` — `(H, W)` float32 *(optional)*: the normalised `[0, 1]`
     density field the height map was built from.
   - `se` — `(H, W)` float32 *(optional)*: the per-cell bootstrap standard
-    error of that density, in the same normalised units — the confidence
-    field. Present only when the producer ran the density bootstrap.
+    error of that density, in the same normalised units — a lower bound on
+    its error, not a confidence statement (`docs/validity.md`). Present only
+    when the producer ran the density bootstrap.
 - `runs`: list of runs drawn on that terrain. Each run:
   - `label`: display name (`"A"`, `"B"`, …),
   - `prompt`: the prompt text,
@@ -189,9 +193,22 @@ Fields:
     - `entropy` — `(L, T)` float32 *(optional)*,
     - `quality` — `(L, T)` float32 *(optional)*: per-state projection
       fidelity — the fraction of each state's hidden-space nearest
-      neighbors preserved in the 2-D projection (`1.0` = local structure
-      intact). Tells a viewer where the flattened picture is trustworthy.
+      neighbors (k = 10, searched across all layers at once; a `blast`
+      scene's is per layer, below) preserved in the 2-D projection (`1.0` =
+      local structure intact). Pooled across layers it mixes in neighbors
+      from other layers, and on GPT-2 it ranks a random projection above
+      PCA; a reader should prefer `layer_fidelity` when present.
     - `attention` — `(L-1, T, T)` float32 *(optional)*,
+  - `layer_fidelity` *(optional)*: what the low-fidelity flag reads
+    (`projection.fidelity_basis`): `{ "preservation" → `(L, T)` float32
+    array ref, "k", "chance" }`. The preservation is searched within each
+    layer — the fraction of a state's k nearest same-layer neighbors kept,
+    the worse of euclidean and cosine neighbors in hidden space — and
+    `chance = k / (T - 1)` is what a random placement keeps on average. A
+    state is flagged below `chance`: no better than a random placement.
+    Absent when the run has `T ≤ k + 1` tokens (every other state is then a
+    neighbor and any projection scores 1), and in scenes written before it;
+    a reader then falls back to `quality` with the plain `0.5` cut.
   - `topk` *(optional)*: `[L][T][k]` list of `[token, probability]` pairs.
   - `generation` *(optional)*: the decode record when the run covers
     prompt + generated continuation: `{ "prompt_tokens", "new_tokens",
@@ -218,7 +235,11 @@ Fields:
     should say so rather than display them as measurement.
 - `comparisons` *(optional)*: for runs beyond the first, JSON summaries:
   `{ "label", "hausdorff", "dtw_normalized", "shared_tokens", "onset_layer",
-     "readout_changed" }`.
+     "readout_changed", "relative", "cosine" }`. `relative` and `cosine` are
+  `(L,)` float32 array refs, per layer at the compared (final) token in full
+  hidden space against run 0: `|h_b - h_a| / |h_a|` and the cosine of the two
+  states. They need no projection, so they are the divergence a viewer can
+  show without a fidelity caveat. Absent from scenes written before them.
 - `blast` *(optional)*: a **pellet family** (`blast.py`, `mottled
   export-blast`): one pellet per prompt, read at one position, at every
   layer. The scene keeps every required field, so a reader without this

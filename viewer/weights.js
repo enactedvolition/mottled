@@ -24,6 +24,8 @@
     if (view.getUint32(0, true) !== MAGIC)
       throw new Error("not a .mwt file (bad magic)");
     const len = view.getUint32(4, true);
+    if (len > 64 * 1024 * 1024 || len > buffer.byteLength - 8)
+      throw new Error("invalid or oversized MWT header");
     const json = new TextDecoder("utf-8").decode(
       new Uint8Array(buffer, 8, len));
     return { header: JSON.parse(json), base: 8 + len };
@@ -71,9 +73,30 @@
     return new Float32Array(buffer.slice(off, off + entry.bytes));
   }
 
+  function validateEntry(entry, available) {
+    const { shape, dtype, bytes, offset } = entry;
+    if (!Array.isArray(shape) || !shape.length || shape.length > 4 ||
+        !shape.every(d => Number.isSafeInteger(d) && d > 0))
+      throw new Error("invalid MWT shape");
+    const n = shape.reduce((a, b) => a * b, 1);
+    const width = dtype === "q8" ? 1 : dtype === "f16" ? 2 : dtype === "f32" ? 4 : 0;
+    function fits(start, length) {
+      return Number.isSafeInteger(start) && start >= 0 && start <= available - length;
+    }
+    if (!width || n > 536870912 || bytes !== n * width || !fits(offset, bytes))
+      throw new Error("invalid MWT tensor extent");
+    if (dtype === "q8" && (shape.length !== 2 || entry.scaleBytes !== shape[0] * 4 ||
+        !fits(entry.scaleOffset, entry.scaleBytes)))
+      throw new Error("invalid MWT row scales");
+  }
+
   /* Wrap a fetched ArrayBuffer as the `weights` object model.forward expects. */
   function open(buffer) {
     const { header, base } = parseHeader(buffer);
+    if (header.format !== "mwt" || header.version !== 1)
+      throw new Error("unsupported MWT format");
+    for (const entry of Object.values(header.tensors))
+      validateEntry(entry, buffer.byteLength - base);
     const cache = new Map();
 
     return {
@@ -103,36 +126,12 @@
     };
   }
 
-  /* Download to an ArrayBuffer, reporting progress.
-   *
-   * Separate from `fetchModel` because the caller may not know yet which
-   * reader the bytes need — a `.mwt` and a GGUF are told apart by their magic,
-   * and at these sizes deciding that by fetching twice is not an option.
-   */
+  // Keep standalone JS callers on the same transport policy as the picker.
   async function fetchBuffer(url, onProgress) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-
-    // Stream so a several-hundred-megabyte download can show progress rather
-    // than looking hung; falls back to arrayBuffer() where streams or the
-    // length header are unavailable.
-    const total = Number(res.headers.get("content-length")) || 0;
-    if (!res.body || !onProgress) return res.arrayBuffer();
-
-    const reader = res.body.getReader();
-    const chunks = [];
-    let received = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      received += value.length;
-      onProgress(received, total);
-    }
-    const merged = new Uint8Array(received);
-    let at = 0;
-    for (const c of chunks) { merged.set(c, at); at += c.length; }
-    return merged.buffer;
+    const models = typeof module === "object" && module.exports
+      ? require("./models.js") : globalThis.MottledModels;
+    if (!models) throw new Error("Load models.js before fetching weights");
+    return models.fetchWeights(url, onProgress);
   }
 
   async function fetchModel(url, onProgress) {
