@@ -155,6 +155,7 @@ def intervene(
     capture_attention: bool = False,
     capture_components: bool = False,
     lens=None,
+    input_ids=None,
 ) -> StateTrajectory:
     """Run a counterfactual forward pass under `interventions`.
 
@@ -166,6 +167,10 @@ def intervene(
     rounding before any edit takes effect.  `capture_components` records each
     block's attention and MLP writes, as `capture` does. Pass the baseline's
     `lens` too, or the two readouts are different instruments.
+    `input_ids` (1, T) runs on exactly these ids instead of tokenising
+    `prompt` -- needed to match another tool's tokenisation (circuit-tracer
+    prepends a special token a default capture lacks; see
+    docs/circuit-tracer.md), and pass the baseline's ids too.
     """
     if not interventions:
         raise ValueError("no interventions given; use capture() for a baseline pass")
@@ -177,6 +182,7 @@ def intervene(
         capture_attention=capture_attention,
         capture_components=capture_components,
         lens=lens,
+        input_ids=input_ids,
         extra_meta={
             "counterfactual": True,
             "interventions": [iv.record() for iv in interventions],

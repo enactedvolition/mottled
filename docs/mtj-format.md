@@ -62,6 +62,10 @@ reports them as errors, and the Python reader still loads them.
 }
 ```
 
+`meta.token_ids` (captures written after 0.3.0) holds the exact token ids the
+states were captured for; `tokens` are cleaned display strings and are not
+invertible in general. `ctexport.py` relies on it.
+
 Array references always carry `dtype` (`float16` | `float32` | `int32`),
 `shape`, `offset`, and `length` (bytes; equals the product of the shape and
 the item size). Readers MUST ignore unknown manifest fields and unknown

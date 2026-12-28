@@ -494,6 +494,11 @@ def _run(model, prompt, tokenizer=None, top_k=5, device="auto", dtype="float32",
         "backend": "transformers",
         "model": getattr(getattr(model, "config", None), "name_or_path", type(model).__name__),
         "prompt": prompt,
+        # the exact ids the states were captured for: `tokens` are cleaned
+        # display strings (_clean_token is lossy), and re-tokenising `prompt`
+        # can differ (special tokens, a decoded sequence). A tool that re-runs
+        # the pass -- circuit-tracer, ctexport.py -- needs these, not those.
+        "token_ids": [int(i) for i in input_ids[0].tolist()],
         "family": cap.adapter.name,
         # what a reproduction has to match beyond the name: the exact weights
         # (the hub commit they resolved to — absent for a local path or a model

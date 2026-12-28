@@ -13,6 +13,33 @@
   turn. `--sham` shuffles the readings on
   a sealed coin flip, the control for whether they are used at all.
 
+### circuit-tracer export
+- **`ctexport.py` / `mottled export-ct`**: a trajectory `.mtj` -> its states
+  keyed by the TransformerLens hook names circuit-tracer is written against
+  (`blocks.l.hook_resid_pre/post`, and with components `hook_resid_mid`,
+  `hook_attn_out`, `hook_mlp_out`), plus token ids, layer count, residual
+  definition, model id/revision and a `limits` list. Pure over the file: no
+  model, no re-tokenising. Refuses interventions and position subsets
+  unless `--inspect`. `docs/circuit-tracer.md` says what must match.
+- **`intervene(..., input_ids=...)`** runs a counterfactual on exact ids,
+  so a branch can match circuit-tracer's tokenisation.
+- **`scripts/ct_intervention.py`** (pre-registered): a Mottled activation
+  swap spliced into circuit-tracer vs the same perturbation re-run inside
+  it, at two depths. Logit movements agree to 2.1e-5 (moves up to 11.1),
+  feature movements to 1.2e-4 with identical active sets at all 28 layers;
+  the off-by-one control fails as it should (1.1–2.8).
+- **Captures record `meta.token_ids`**, the exact ids the states came from.
+  `tokens` are cleaned display strings and cannot be inverted reliably.
+- **`scripts/ct_agreement.py`** runs one prompt through Mottled and through
+  circuit-tracer's `ReplacementModel` and compares every hook per layer. On
+  Qwen-3 0.6B with the published transcoders (CPU, float32, two prompts),
+  every hook at every layer is within 1e-3 absolute or 1e-4 relative
+  (worst relative 5.7e-7 on the residual), the transcoders activate the
+  identical feature sets, and splicing Mottled's layer-14 residual into
+  circuit-tracer's pass moves its logits by at most 2.3e-5. A *default*
+  Mottled capture does not line up: circuit-tracer prepends a special
+  token, and which one depends on the tokenizer instance.
+
 ## 0.3.0 — 2026-12-01
 
 ### The two trust-signal gaps #62 left, and the basin prose #76 left
