@@ -15,6 +15,7 @@ until the research requirements settle. Run from the repository root
 | `introspection.py` | Can a model learn to report a concept written into its residual stream? (pre-registered below) |
 | `jacobian_lens.py` | Fits a Jacobian lens (the corpus-averaged Jacobian to the last state) as a tuned-lens directory; `--backward lrp` fits the R-lens |
 | `introspection_workspace.py` | Does the Jacobian-lens component of the introspection concept directions reach report? (pre-registered below) |
+| `self_reading.py` | Chat with a local GGUF model that can end its turn with a call to have Mottled read its last tokens (up to 64), then carry on; `--sham` is the shuffled control |
 
 ## `patching.py`
 

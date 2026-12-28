@@ -316,6 +316,11 @@ streamed, for models too big  ─┘
   another machine) and `models.hooked.from_cache` takes a TransformerLens
   cache. The readout is the same code path as a native capture, so the
   numbers match it rather than resemble it.
+- **A GGUF model on your own machine.** `models/llamacpp.py` reads the residual
+  stream of a model running in PrismML's llama.cpp build, during the decode that
+  writes the text. `experiments/self_reading.py` hands that model Mottled as a
+  tool: it ends its turn with a call, gets readings of the last tokens it wrote
+  (up to 64), and carries on in a new turn with them in context.
 - **Closed models**, honestly bounded. `models/logprobs.py` turns a hosted
   API's top-k logprobs into a *degraded* trajectory: there is no residual
   stream, so depth is unavailable and the animated axis becomes decode time.
@@ -456,7 +461,7 @@ and rendered by Mottled. Given the second one, GPT-2's top continuation is
 | `sae.py` · `attractor.py` | SAE features and their fit; basin analysis as measured prose |
 | `stream.py` · `remote.py` | capture for models too big to hold |
 | `statefile.py` · `provenance.py` | the `.mtj` format and the analysis record it carries |
-| `models/` | producers: model families, TransformerLens, external states, API logprobs |
+| `models/` | producers: model families, TransformerLens, external states, llama.cpp, API logprobs |
 | `viewer/` | the WebGL viewer and the in-browser capture stack, each JS file pinned to a Python reference by a conformance test |
 | `mtjschema.py` · `cli.py` | the `.mtj` JSON Schemas and validator; the command-line stages |
 | `design_tokens.py` · `codegen.py` | every colour and font; `python -m codegen` generates the viewer's `tokens.js` and `:root` CSS, the Streamlit theme and `docs/schema/` from Python, and a test fails on drift |
