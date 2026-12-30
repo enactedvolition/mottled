@@ -4,8 +4,6 @@ name: Scoreboard checks
 # score (experiments/scoreboard_checks.py has the pass marks). Runs on this
 # branch only; it is not part of CI or Evidence.
 on:
-  push:
-    branches: [scoreboard-checks]
   workflow_dispatch:
 
 permissions:
