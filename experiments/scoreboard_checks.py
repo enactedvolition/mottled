@@ -93,6 +93,7 @@ def main(argv=None) -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
+    ap.add_argument("--seed-start", type=int, default=0, help="first dummy-lens seed")
     args = ap.parse_args(argv)
 
     def log(msg):
@@ -125,15 +126,20 @@ def main(argv=None) -> int:
     log(f"baseline pooled rho raw {baseline['pooled_a']:.4f} tuned {baseline['pooled_b']:.4f}")
 
     dummies = []
-    for s in range(N_SEEDS):
+    for s in range(args.seed_start, args.seed_start + N_SEEDS):
         lens = dummy_lens(tuned, s)
         pred = [predict(model, r, lens, it["targets"]) for r, it in zip(states, items)]
         vs_raw = primary(items, raw, pred, n_layers)
         vs_tuned = primary(items, tun, pred, n_layers)
         ci = vs_tuned["pooled_ci"]
         ok = vs_raw["pooled_b"] < vs_raw["pooled_a"] and ci is not None and ci[1] < 0
+        # entry rule: counts only if the paired interval against raw lies above 0
+        counts = vs_raw["pooled_ci"] is not None and vs_raw["pooled_ci"][0] > 0
         dummies.append({"seed": s, "pooled_rho": vs_raw["pooled_b"], "vs_raw": vs_raw,
-                        "vs_tuned": vs_tuned, "meets_mark": bool(ok)})
+                        "vs_tuned": vs_tuned, "meets_mark": bool(ok),
+                        "counts_under_rule": bool(counts)})
+        log(f"dummy seed {s}: minus raw {vs_raw['pooled_diff']:+.4f} {vs_raw['pooled_ci']}; "
+            f"counts under rule: {counts}")
         log(f"dummy seed {s}: pooled rho {vs_raw['pooled_b']:+.4f}; minus tuned "
             f"{vs_tuned['pooled_diff']:+.4f} {vs_tuned['pooled_ci']}; mark {'met' if ok else 'missed'}")
 
