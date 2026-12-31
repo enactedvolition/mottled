@@ -3,8 +3,6 @@ name: Scoreboard attack
 # Pre-registered attacks and the entry kit (experiments/scoreboard_attack233.py,
 # experiments/score_lens.py). Branch scoreboard-checks only.
 on:
-  push:
-    branches: [scoreboard-checks]
   workflow_dispatch:
 
 permissions:
